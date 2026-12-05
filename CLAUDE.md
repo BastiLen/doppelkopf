@@ -67,6 +67,14 @@ wertet nur aus.
   Runden in Erfassungsreihenfolge; Spiele ohne den Spieler zählen nicht).
   Darunter steht, wann die Serie war (Datum + Runden bzw. Zeitraum + Anzahl
   Spiele); bei gleich langen Serien wird die jüngste angezeigt.
+- **Saisons = Kalenderjahre:** Ein Spiel gehört zur Saison des Jahres, in dem
+  es BEGONNEN hat (`seasonOf`, nach `startedAt`; ein Silvesterabend zählt
+  zur alten Saison). Statistik, Ranglisten und Duelle bekommen nur die Spiele
+  der gewählten Saison (`filterSeason`), daher starten Serien, Gewichtung,
+  Ranglisten usw. je Saison neu. Auswahl über `SeasonBar` oben in diesen drei
+  Bereichen: jedes Jahr mit Spielen, das aktuelle Jahr (vorausgewählt) und
+  „Alle Saisons". Nichts Zusätzliches gespeichert; Spiel- und Spieler-Tab
+  zeigen weiterhin alles.
 - Ranglisten: gleicher angezeigter Wert => geteilter Rang (1, 2, 2, 4)
 - **Gewichtete Kennzahlen (Bayes-Durchschnitt):** Damit wenige Spiele nicht
   gleich viel zählen wie viele, startet jeder rechnerisch mit

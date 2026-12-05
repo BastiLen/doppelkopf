@@ -491,6 +491,69 @@ function generateSimulatedData(numGames = 40) {
 }
 
 // ============================================================
+// ============================================================
+// Saisons = Kalenderjahre. Ein Spiel gehört zu dem Jahr, in dem es
+// BEGONNEN hat (ein Silvesterabend zählt noch zur alten Saison).
+// Statistik, Ranglisten und Duelle rechnen nur mit den Spielen der
+// gewählten Saison; Serien, Gewichtung usw. starten je Saison neu.
+// Gespeichert wird nichts zusätzlich: die Saison ergibt sich aus dem Datum.
+// ============================================================
+const seasonOf = g => new Date(g.startedAt || g.finishedAt || Date.now()).getFullYear();
+const currentSeason = () => new Date().getFullYear();
+
+// Alle Saisons mit abgeschlossenen Spielen plus die aktuelle, neueste zuerst
+function seasonsIn(data) {
+  const set = new Set([currentSeason()]);
+  data.games.filter(g => g.status === "finished").forEach(g => set.add(seasonOf(g)));
+  return [...set].sort((a, b) => b - a);
+}
+
+// Daten auf eine Saison einschränken ("all" = alle Saisons zusammen)
+function filterSeason(data, season) {
+  if (season === "all") return data;
+  return {
+    ...data,
+    games: data.games.filter(g => seasonOf(g) === season)
+  };
+}
+function SeasonBar({
+  data,
+  season,
+  setSeason
+}) {
+  const seasons = seasonsIn(data);
+  const now = currentSeason();
+  const finishedIn = filterSeason(data, season).games.filter(g => g.status === "finished").length;
+  // Letzte Saison mit Spielen (für den Hinweis bei einer leeren Saison)
+  const previous = seasons.find(s => s !== season && filterSeason(data, s).games.some(g => g.status === "finished"));
+  return /*#__PURE__*/React.createElement("div", {
+    style: S.seasonWrap
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.seasonBar
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "season-select",
+    style: S.seasonLabel
+  }, "Saison"), /*#__PURE__*/React.createElement("select", {
+    id: "season-select",
+    style: S.seasonSelect,
+    value: String(season),
+    onChange: e => setSeason(e.target.value === "all" ? "all" : Number(e.target.value))
+  }, seasons.map(s => /*#__PURE__*/React.createElement("option", {
+    key: s,
+    value: String(s)
+  }, s, s === now ? " (aktuell)" : "")), /*#__PURE__*/React.createElement("option", {
+    value: "all"
+  }, "Alle Saisons")), /*#__PURE__*/React.createElement("span", {
+    style: S.seasonCount
+  }, finishedIn, " ", finishedIn === 1 ? "Spiel" : "Spiele")), finishedIn === 0 && season !== "all" && /*#__PURE__*/React.createElement("div", {
+    style: S.seasonEmpty
+  }, /*#__PURE__*/React.createElement("span", null, "In der Saison ", season, " gibt es noch keine abgeschlossenen Spiele."), previous && /*#__PURE__*/React.createElement("button", {
+    style: S.seasonEmptyBtn,
+    onClick: () => setSeason(previous)
+  }, "Saison ", previous, " ansehen")));
+}
+
+// ============================================================
 function App() {
   const [data, setData] = useState(emptyData);
   const [loaded, setLoaded] = useState(false);
@@ -499,6 +562,9 @@ function App() {
   const [confirmState, setConfirmState] = useState(null);
   // Sync-Status: 'lade' | 'ok' | 'speichert' | 'offline'
   const [syncStatus, setSyncStatus] = useState("lade");
+  // Gewählte Saison für Statistik/Ranglisten/Duelle (Jahr oder "all")
+  const [season, setSeason] = useState(currentSeason);
+  const seasonData = useMemo(() => filterSeason(data, season), [data, season]);
 
   // Öffnet ein Bestätigungs-Overlay und ruft onConfirm bei Bestätigung.
   const confirm = useCallback(opts => {
@@ -587,12 +653,19 @@ function App() {
     data: data,
     update: update,
     confirm: confirm
+  }), ["statistiken", "ranglisten", "duelle"].includes(tab) && /*#__PURE__*/React.createElement(SeasonBar, {
+    data: data,
+    season: season,
+    setSeason: setSeason
   }), tab === "statistiken" && /*#__PURE__*/React.createElement(StatsView, {
-    data: data
+    key: season,
+    data: seasonData
   }), tab === "ranglisten" && /*#__PURE__*/React.createElement(RankingsView, {
-    data: data
+    key: season,
+    data: seasonData
   }), tab === "duelle" && /*#__PURE__*/React.createElement(HeadToHeadView, {
-    data: data
+    key: season,
+    data: seasonData
   }), tab === "spieler" && /*#__PURE__*/React.createElement(PlayerManager, {
     data: data,
     update: update,
@@ -2841,12 +2914,7 @@ function StatsView({
     style: S.sectionHead
   }, /*#__PURE__*/React.createElement("h2", {
     style: S.h2
-  }, "Statistiken"), /*#__PURE__*/React.createElement("span", {
-    style: {
-      ...S.pill,
-      ...S.pillOk
-    }
-  }, finishedGames.length, " Spiel", finishedGames.length === 1 ? "" : "e")), finishedGames.length === 0 && /*#__PURE__*/React.createElement("p", {
+  }, "Statistiken")), finishedGames.length === 0 && /*#__PURE__*/React.createElement("p", {
     style: S.hint
   }, "Noch keine abgeschlossenen Spiele. Spielt ein Spiel zu Ende, dann erscheinen hier die Auswertungen."), /*#__PURE__*/React.createElement("ul", {
     style: S.list
@@ -3894,6 +3962,66 @@ const S = {
     color: C.textDim,
     marginTop: 8,
     lineHeight: 1.5
+  },
+  // ---- Saison-Auswahl ----
+  seasonWrap: {
+    marginBottom: 18
+  },
+  seasonBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "6px 6px 6px 14px",
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12
+  },
+  seasonLabel: {
+    fontSize: 12,
+    fontWeight: 700,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: C.textDim
+  },
+  seasonSelect: {
+    flex: 1,
+    minWidth: 0,
+    padding: "8px 10px",
+    background: C.panel2,
+    border: `1px solid ${C.line}`,
+    // Innenradius = Außenradius (12) - Abstand (6)
+    borderRadius: 6,
+    color: C.accent,
+    fontSize: 15,
+    fontWeight: 700,
+    outline: "none"
+  },
+  seasonCount: {
+    fontSize: 12.5,
+    color: C.textDim,
+    paddingRight: 6,
+    whiteSpace: "nowrap",
+    fontVariantNumeric: "tabular-nums"
+  },
+  seasonEmpty: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 10,
+    fontSize: 13,
+    color: C.textDim,
+    lineHeight: 1.5
+  },
+  seasonEmptyBtn: {
+    padding: "7px 12px",
+    background: "transparent",
+    color: C.accent,
+    border: `1px solid ${C.line}`,
+    borderRadius: 8,
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: "pointer"
   },
   // ---- Platzierungs-Balken (Spieler-Detail) ----
   placeBars: {
