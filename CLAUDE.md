@@ -156,6 +156,11 @@ wertet nur aus.
   plus `overflow-x: hidden` auf `html, body` als Sicherheitsnetz.
 - Bei Layout-Änderungen an flexiblen `width: 100%`-Elementen immer auf
   Handy-Breite (~375–390px) testen, nicht nur auf Desktop.
+- **Rahmen-Falle (weißer Rest-Rahmen):** Ein Hervorhebungs-Style darf nie nur
+  `borderColor` überschreiben, wenn der Grund-Style `border: "1px solid …"`
+  setzt. Beim Abwählen entfernt React `borderColor` ersatzlos, der Rahmen
+  fällt dann auf die Standardfarbe zurück (iPhone: weiß) und bleibt stehen.
+  Immer den ganzen Rahmen setzen: `border: \`1px solid ${C.accent}\``.
 
 ## Design-Regeln
 

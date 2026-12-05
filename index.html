@@ -5261,9 +5261,12 @@ const S = {
     borderRadius: 10,
     flexShrink: 0
   },
+  // Hervorhebungen setzen immer den GANZEN Rahmen (border), nie nur
+  // borderColor: React entfernt borderColor beim Abwählen ersatzlos, dann
+  // fällt der Rahmen auf die Schriftfarbe (weiß) zurück und bleibt stehen.
   bpLevelTop: {
     background: "rgb(224 182 79 / 0.16)",
-    borderColor: "rgb(224 182 79 / 0.5)"
+    border: "1px solid rgb(224 182 79 / 0.5)"
   },
   bpLevelLabel: {
     fontSize: 9.5,
@@ -5358,7 +5361,7 @@ const S = {
     scrollSnapAlign: "center"
   },
   bpTileCurrent: {
-    borderColor: C.accent,
+    border: `1px solid ${C.accent}`,
     background: C.panel2
   },
   bpTileLocked: {
@@ -5433,7 +5436,7 @@ const S = {
   bpChipActive: {
     background: C.accent,
     color: "#1a1a1a",
-    borderColor: C.accent
+    border: `1px solid ${C.accent}`
   },
   bpChallenge: {
     display: "flex",
@@ -5455,7 +5458,7 @@ const S = {
   },
   bpCheckDone: {
     background: C.green,
-    borderColor: C.green
+    border: `1px solid ${C.green}`
   },
   bpChallengeName: {
     fontSize: 14,
