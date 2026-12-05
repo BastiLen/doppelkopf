@@ -1383,6 +1383,7 @@ function BattlePassDetail({
     window.scrollTo(0, 0);
   }, [player.id]);
   const best = bestLevelEver(player.id, data);
+  const [preview, setPreview] = useState(null); // Belohnung in der Vorschau
   const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1 || bp.catchUpMultiplier > 1;
   const title = equipped(player, "title");
   const banner = equipped(player, "banner");
@@ -1520,7 +1521,12 @@ function BattlePassDetail({
       key: r.id,
       "data-current": current ? "true" : undefined,
       className: "doko-card",
-    style: {
+      role: "button",
+      tabIndex: 0,
+      "aria-label": `Vorschau ${r.name}`,
+      onClick: () => setPreview(r),
+      style: {
+        cursor: "pointer",
         ...S.bpTile,
         ...(current ? S.bpTileCurrent : {}),
         ...(unlocked ? {} : S.bpTileLocked)
@@ -1542,7 +1548,13 @@ function BattlePassDetail({
     }, r.name), /*#__PURE__*/React.createElement("div", {
       style: S.bpTileType
     }, BP_TYPES[r.type]));
-  })), best > bp.level && /*#__PURE__*/React.createElement("p", {
+  })), /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...S.hint,
+      marginTop: 8,
+      marginBottom: 0
+    }
+  }, "Antippen f\xFCr eine Vorschau \u2013 auch bei Belohnungen, die noch gesperrt sind."), best > bp.level && /*#__PURE__*/React.createElement("p", {
     style: {
       ...S.hint,
       marginTop: 8
@@ -1568,15 +1580,12 @@ function BattlePassDetail({
         ...(current ? {} : S.bpChipActive)
       },
       onClick: () => equip(type, null)
-    }, "Keins"), items.map(r => /*#__PURE__*/React.createElement("button", {
+    }, "Keins"), items.map(r => /*#__PURE__*/React.createElement(LockerChip, {
       key: r.id,
-      style: {
-        ...S.bpChip,
-        ...(current === r.id ? S.bpChipActive : {})
-      },
-      onClick: () => equip(type, r.id),
-      "aria-pressed": current === r.id
-    }, r.name)), items.length === 0 && /*#__PURE__*/React.createElement("span", {
+      reward: r,
+      active: current === r.id,
+      onClick: () => equip(type, r.id)
+    })), items.length === 0 && /*#__PURE__*/React.createElement("span", {
       style: S.bpLockerEmpty
     }, "noch nichts freigeschaltet")));
   })), /*#__PURE__*/React.createElement("div", {
@@ -1661,7 +1670,14 @@ function BattlePassDetail({
     }
   }, "Gesamt"), /*#__PURE__*/React.createElement("span", {
     style: S.bpXpValue
-  }, bp.total.toLocaleString("de-DE"), " XP"))), /*#__PURE__*/React.createElement(XpRules, null));
+  }, bp.total.toLocaleString("de-DE"), " XP"))), /*#__PURE__*/React.createElement(XpRules, null), preview && /*#__PURE__*/React.createElement(RewardPreview, {
+    reward: preview,
+    player: player,
+    bp: bp,
+    best: best,
+    onClose: () => setPreview(null),
+    onEquip: equip
+  }));
 }
 
 // Aufklappbare Erklärung der Regeln
@@ -1798,6 +1814,192 @@ function VictoryHero({
   })), /*#__PURE__*/React.createElement("div", {
     style: S.victoryPts
   }, sum.totals[winners[0].id], " Punkte · ", game.rounds.length, " ", game.rounds.length === 1 ? "Runde" : "Runden"));
+}
+
+// ============================================================
+// ============================================================
+// Vorschau einer Belohnung (auch gesperrt, als Teaser) und Spind-Knöpfe,
+// die so aussehen wie das, was sie freischalten.
+// ============================================================
+
+// XP, die man für ein Level insgesamt braucht (ab 0 XP)
+const xpTotalForLevel = level => {
+  let sum = 0;
+  for (let l = 1; l < level; l++) sum += xpForNextLevel(l);
+  return sum;
+};
+function RewardPreview({
+  reward,
+  player,
+  bp,
+  best,
+  onClose,
+  onEquip
+}) {
+  const preview = {
+    ...player,
+    cosmetics: {
+      ...(player.cosmetics || {}),
+      [reward.type]: reward.id
+    }
+  };
+  const banner = equipped(preview, "banner");
+  const title = equipped(preview, "title");
+  const unlocked = reward.level <= best;
+  const isEquipped = player.cosmetics?.[reward.type] === reward.id;
+  const missing = Math.max(0, xpTotalForLevel(reward.level) - bp.total);
+  const tileShadow = banner ? {
+    boxShadow: "0 10px 26px rgb(0 0 0 / 0.45), 0 3px 8px rgb(0 0 0 / 0.3)"
+  } : {};
+  return /*#__PURE__*/React.createElement("div", {
+    style: S.modalBackdrop,
+    onClick: onClose
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.previewCard,
+    onClick: e => e.stopPropagation(),
+    role: "dialog",
+    "aria-label": `Vorschau ${reward.name}`
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.previewStage,
+      ...(banner ? bgStyle(banner) : {})
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.previewBadge
+  }, "Vorschau"), /*#__PURE__*/React.createElement(PlayerAvatar, {
+    player: preview,
+    size: 84
+  }), /*#__PURE__*/React.createElement(PlayerName, {
+    player: preview,
+    style: {
+      fontSize: 22,
+      fontWeight: 800,
+      marginTop: 10
+    }
+  }), title && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpTitle,
+      textShadow: "0 1px 3px rgb(0 0 0 / 0.5)"
+    }
+  }, title.name), /*#__PURE__*/React.createElement("div", {
+    style: S.previewTiles
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.statCard,
+      ...tileShadow
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.statCardLabel
+  }, "Level"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.statCardValue,
+      ...S.statCardValueAccent
+    }
+  }, bp.level)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.statCard,
+      ...tileShadow
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.statCardLabel
+  }, "XP"), /*#__PURE__*/React.createElement("div", {
+    style: S.statCardValue
+  }, bp.total.toLocaleString("de-DE"))))), /*#__PURE__*/React.createElement("div", {
+    style: S.previewInfo
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.previewType
+  }, BP_TYPES[reward.type]), /*#__PURE__*/React.createElement("div", {
+    style: S.previewName
+  }, "„", reward.name, "\""), unlocked ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.previewStatus,
+      color: C.green
+    }
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "check",
+    size: 15,
+    stroke: 2.6,
+    color: C.green
+  }), " Freigeschaltet") : /*#__PURE__*/React.createElement("div", {
+    style: S.previewStatus
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "lock",
+    size: 14,
+    stroke: 2.4,
+    color: C.textDim
+  }), " Ab Level ", reward.level, missing > 0 ? ` · noch ${missing.toLocaleString("de-DE")} XP in dieser Saison` : ""), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.confirmActions,
+      marginTop: 14
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    style: S.confirmCancel,
+    onClick: onClose
+  }, "Schließen"), unlocked && /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...S.confirmOk,
+      ...(isEquipped ? S.btnDisabled : {})
+    },
+    disabled: isEquipped,
+    onClick: () => {
+      onEquip(reward.type, reward.id);
+      onClose();
+    }
+  }, isEquipped ? "Ausgerüstet" : "Ausrüsten")))));
+}
+
+// Spind-Knopf: Rahmen bekommen den Rand ihres Rahmens, Namenshintergründe
+// ihren Hintergrund, Embleme ihr Symbol. Immer den ganzen Rahmen setzen
+// (border), nie nur borderColor – siehe Rahmen-Falle in CLAUDE.md.
+function LockerChip({
+  reward,
+  active,
+  onClick
+}) {
+  let style = {
+    ...S.bpChip,
+    ...(active ? S.bpChipActive : {})
+  };
+  let content = reward.name;
+  if (reward.type === "frame") {
+    const fill = active ? C.accent : C.panel2;
+    style = {
+      ...S.bpChip,
+      padding: "5px 10px",
+      border: "2px solid transparent",
+      background: `linear-gradient(${fill}, ${fill}) padding-box, ${reward.ring} border-box`,
+      color: active ? "#1a1a1a" : C.text
+    };
+  } else if (reward.type === "plate") {
+    style = {
+      ...S.bpChip,
+      padding: "5px 10px",
+      ...bgStyle(reward),
+      color: "#f4f7fa",
+      border: active ? `2px solid ${C.accent}` : "2px solid rgb(255 255 255 / 0.14)",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 4
+    };
+    if (active) content = /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Icon, {
+      name: "check",
+      size: 13,
+      stroke: 3,
+      color: "#f4f7fa"
+    }), reward.name);
+  } else if (reward.type === "emblem") {
+    content = /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: active ? "#1a1a1a" : reward.red ? "#f98f87" : C.text,
+        marginRight: 5
+      }
+    }, reward.symbol), reward.name);
+  }
+  return /*#__PURE__*/React.createElement("button", {
+    style: style,
+    onClick: onClick,
+    "aria-pressed": active
+  }, content);
 }
 
 // ============================================================
@@ -5354,6 +5556,66 @@ const S = {
   // Pass-Kopfkarte, wenn der Profilhintergrund schon hinter der Seite liegt
   bpHeroOnBackdrop: {
     background: "rgb(20 26 36 / 0.35)"
+  },
+  // ---- Belohnungs-Vorschau ----
+  previewCard: {
+    width: "100%",
+    maxWidth: 380,
+    background: C.panel2,
+    border: `1px solid ${C.line}`,
+    borderRadius: 16,
+    overflow: "hidden"
+  },
+  previewStage: {
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    padding: "28px 16px 18px",
+    background: C.panel
+  },
+  previewBadge: {
+    position: "absolute",
+    top: 10,
+    left: 12,
+    fontSize: 10.5,
+    fontWeight: 800,
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+    color: "#f4f7fa",
+    background: "rgb(0 0 0 / 0.35)",
+    borderRadius: 6,
+    padding: "3px 7px"
+  },
+  previewTiles: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: 10,
+    width: "100%",
+    marginTop: 16
+  },
+  previewInfo: {
+    padding: "14px 16px 16px"
+  },
+  previewType: {
+    fontSize: 11.5,
+    fontWeight: 700,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: C.textDim
+  },
+  previewName: {
+    fontSize: 18,
+    fontWeight: 800,
+    marginTop: 2
+  },
+  previewStatus: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    fontSize: 13,
+    color: C.textDim,
+    marginTop: 6
   },
   // ---- Battle Pass ----
   namePlate: {

@@ -108,6 +108,14 @@ wertet nur aus.
   `PlayerAvatar` / `PlayerName` in Pass, Statistik (Liste + Detail) und
   Rangliste. Animierte Rahmen nutzen die Klasse `doko-spin` (respektiert
   „Bewegung reduzieren").
+- **Belohnungs-Vorschau:** Jede Kachel der Belohnungsleiste lässt sich
+  antippen (`RewardPreview`), auch gesperrte als Teaser: der Spieler mit
+  der Belohnung (plus übriger Ausrüstung) vor dem Profilhintergrund mit
+  Beispielkacheln; gesperrt mit „Ab Level X · noch N XP in dieser Saison"
+  (`xpTotalForLevel`), freigeschaltet mit „Ausrüsten". Im Spind sehen die
+  Knöpfe aus wie ihre Belohnung (`LockerChip`): Rahmen mit dem Rand des
+  Rahmens (padding-box/border-box-Trick), Namenshintergründe mit ihrem
+  Hintergrund, Embleme mit Symbol.
 - **Profilhintergrund ganzseitig:** Spieler-Statistik, Pass-Seite eines
   Spielers und Spielergebnis melden per `useBackdrop` (useLayoutEffect,
   damit beim Verlassen nichts nachblitzt) eine Item-ID an die App; die App
