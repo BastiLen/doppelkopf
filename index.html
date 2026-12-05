@@ -67,7 +67,8 @@ const {
 // Phase 2: Spiel-Management (Runden, Solo-Erkennung, Abschluss)
 // ------------------------------------------------------------
 // Datenmodell (bewusst schlank, auf spätere Phasen ausgelegt):
-//   players: [{ id, name, createdAt }]
+//   players: [{ id, name, createdAt,
+//              cosmetics?: { banner, frame, plate, title, emblem } }]  (Battle Pass)
 //   games:   [{ id, playerIds:[4],
 //              rounds:[{ scores:{playerId:punkte}, winners:[playerId,...] }],
 //              status:'active'|'finished', startedAt, finishedAt }]
@@ -519,7 +520,8 @@ function filterSeason(data, season) {
 function SeasonBar({
   data,
   season,
-  setSeason
+  setSeason,
+  allowAll = true
 }) {
   const seasons = seasonsIn(data);
   const now = currentSeason();
@@ -541,7 +543,7 @@ function SeasonBar({
   }, seasons.map(s => /*#__PURE__*/React.createElement("option", {
     key: s,
     value: String(s)
-  }, s, s === now ? " (aktuell)" : "")), /*#__PURE__*/React.createElement("option", {
+  }, s, s === now ? " (aktuell)" : "")), allowAll && /*#__PURE__*/React.createElement("option", {
     value: "all"
   }, "Alle Saisons")), /*#__PURE__*/React.createElement("span", {
     style: S.seasonCount
@@ -551,6 +553,1013 @@ function SeasonBar({
     style: S.seasonEmptyBtn,
     onClick: () => setSeason(previous)
   }, "Saison ", previous, " ansehen")));
+}
+
+// ============================================================
+// ============================================================
+// Battle Pass — ein Pass pro Saison (Kalenderjahr).
+// XP werden wie alle Statistiken aus den Spielen ABGELEITET, nie
+// gespeichert. Gespeichert wird nur, was ein Spieler ausgerüstet hat:
+//   players[].cosmetics = { banner, frame, plate, title, emblem } (Item-IDs)
+// Freigeschaltet ist, was man in IRGENDEINER Saison erreicht hat
+// (Belohnungen bleiben, wie in Fortnite & Co., dauerhaft erhalten).
+// ============================================================
+const BP = {
+  ROUND_PLAYED: 10,
+  // jede gespielte Runde
+  ROUND_WON: 15,
+  // jede gewonnene Runde (mit Serien-Multiplikator)
+  SOLO_WON: 40,
+  // zusätzlich für ein gewonnenes Solo (mit Multiplikator)
+  SOLO_LOST: 10,
+  // Mut-Bonus für ein verlorenes Solo
+  GAME_PLAYED: 50,
+  // jedes abgeschlossene Spiel
+  PLACE: {
+    1: 100,
+    2: 60,
+    3: 30,
+    4: 10
+  },
+  // Platzierung am Spielende
+  MAX_LEVEL: 30,
+  PRESTIGE_XP: 1000 // nach Level 30: je 1.000 XP ein Prestige-Stern
+};
+
+// Runden-Siegesserie (spielübergreifend innerhalb der Saison) -> Multiplikator
+// auf die XP der gewonnenen Runde.
+const fmtMult = m => "×" + String(m).replace(".", ",");
+const roundStreakMultiplier = s => s >= 8 ? 2 : s >= 5 ? 1.5 : s >= 3 ? 1.25 : 1;
+// Spiele in Folge auf Platz 1 -> Multiplikator auf die Platzierungs-XP.
+const gameStreakMultiplier = s => s >= 3 ? 2 : s === 2 ? 1.5 : 1;
+// XP, um von `level` auf `level + 1` zu kommen: jede Stufe kostet 20 XP mehr.
+const xpForNextLevel = level => 150 + 20 * (level - 1);
+function levelFromXp(xp) {
+  let level = 1;
+  let rest = xp;
+  while (level < BP.MAX_LEVEL && rest >= xpForNextLevel(level)) {
+    rest -= xpForNextLevel(level);
+    level += 1;
+  }
+  if (level === BP.MAX_LEVEL) {
+    return {
+      level,
+      prestige: Math.floor(rest / BP.PRESTIGE_XP),
+      into: rest % BP.PRESTIGE_XP,
+      needed: BP.PRESTIGE_XP
+    };
+  }
+  return {
+    level,
+    prestige: 0,
+    into: rest,
+    needed: xpForNextLevel(level)
+  };
+}
+
+// Aufträge: einmal pro Saison, feste Bonus-XP (ohne Multiplikator).
+const BP_CHALLENGES = [{
+  id: "first",
+  name: "Erster Abend",
+  text: "Spiele 1 Spiel",
+  xp: 100,
+  goal: 1,
+  value: c => c.gamesPlayed
+}, {
+  id: "regular",
+  name: "Stammgast",
+  text: "Spiele 10 Spiele",
+  xp: 400,
+  goal: 10,
+  value: c => c.gamesPlayed
+}, {
+  id: "veteran",
+  name: "Dauerbrenner",
+  text: "Spiele 25 Spiele",
+  xp: 800,
+  goal: 25,
+  value: c => c.gamesPlayed
+}, {
+  id: "dayWinner",
+  name: "Tagessieger",
+  text: "Werde in einem Spiel Erster",
+  xp: 200,
+  goal: 1,
+  value: c => c.firstPlaces
+}, {
+  id: "double",
+  name: "Doppelschlag",
+  text: "Gewinne 2 Spiele in Folge",
+  xp: 400,
+  goal: 2,
+  value: c => c.maxGameRun
+}, {
+  id: "comeback",
+  name: "Comeback",
+  text: "Gewinne ein Spiel, in dem du zur Halbzeit Letzter warst",
+  xp: 400,
+  goal: 1,
+  value: c => c.comebacks
+}, {
+  id: "solo",
+  name: "Solist",
+  text: "Gewinne ein Solo",
+  xp: 200,
+  goal: 1,
+  value: c => c.solosWon
+}, {
+  id: "soloPro",
+  name: "Solo-Virtuose",
+  text: "Gewinne 3 Solos",
+  xp: 500,
+  goal: 3,
+  value: c => c.solosWon
+}, {
+  id: "hattrick",
+  name: "Hattrick",
+  text: "Gewinne 3 Runden in Folge",
+  xp: 150,
+  goal: 3,
+  value: c => c.maxRoundRun
+}, {
+  id: "unstoppable",
+  name: "Unaufhaltsam",
+  text: "Gewinne 6 Runden in Folge",
+  xp: 400,
+  goal: 6,
+  value: c => c.maxRoundRun
+}, {
+  id: "teamplayer",
+  name: "Teamplayer",
+  text: "Gewinne mit 4 verschiedenen Partnern eine Runde",
+  xp: 250,
+  goal: 4,
+  value: c => c.partners
+}, {
+  id: "marathon",
+  name: "Marathon",
+  text: "Spiele ein Spiel mit mindestens 15 Runden",
+  xp: 150,
+  goal: 15,
+  value: c => c.longestGame
+}];
+
+// Battle Pass eines Spielers in einer Saison (games = Spiele dieser Saison)
+function computeBattlePass(playerId, games) {
+  const mine = games.filter(g => g.status === "finished" && g.playerIds.includes(playerId)).sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+  const xp = {
+    rounds: 0,
+    roundWins: 0,
+    solos: 0,
+    games: 0,
+    placements: 0,
+    streakBonus: 0,
+    challenges: 0
+  };
+  const c = {
+    gamesPlayed: 0,
+    firstPlaces: 0,
+    maxGameRun: 0,
+    comebacks: 0,
+    solosWon: 0,
+    maxRoundRun: 0,
+    partners: 0,
+    longestGame: 0
+  };
+  const partners = new Set();
+  let roundRun = 0; // laufende Runden-Siegesserie (über Spielgrenzen hinweg)
+  let gameRun = 0; // laufende Serie von Spielsiegen
+
+  mine.forEach(game => {
+    const n = game.rounds.length;
+    const cum = {};
+    game.playerIds.forEach(id => cum[id] = 0);
+    let lastAtHalf = false;
+    game.rounds.forEach((r, i) => {
+      const info = analyzeRound(r, game.playerIds);
+      const won = info.winners.includes(playerId);
+      const isMySolo = info.isSolo && info.soloPlayerId === playerId;
+      xp.rounds += BP.ROUND_PLAYED;
+      if (won) {
+        roundRun += 1;
+        c.maxRoundRun = Math.max(c.maxRoundRun, roundRun);
+        const base = BP.ROUND_WON + (isMySolo ? BP.SOLO_WON : 0);
+        xp.roundWins += BP.ROUND_WON;
+        if (isMySolo) {
+          xp.solos += BP.SOLO_WON;
+          c.solosWon += 1;
+        }
+        xp.streakBonus += Math.round(base * roundStreakMultiplier(roundRun)) - base;
+        if (info.winners.length === 2) partners.add(info.winners.find(id => id !== playerId));
+      } else {
+        roundRun = 0;
+        if (isMySolo) xp.solos += BP.SOLO_LOST;
+      }
+      // Zwischenstand zur Halbzeit (für den Comeback-Auftrag)
+      game.playerIds.forEach(id => cum[id] += Number(r.scores?.[id]) || 0);
+      if (n >= 4 && i === Math.floor(n / 2) - 1) {
+        const values = game.playerIds.map(id => cum[id]);
+        const min = Math.min(...values);
+        lastAtHalf = cum[playerId] === min && Math.max(...values) > min;
+      }
+    });
+    const place = gamePlacements(game)[playerId];
+    gameRun = place === 1 ? gameRun + 1 : 0;
+    const pBase = BP.PLACE[place] || 0;
+    xp.games += BP.GAME_PLAYED;
+    xp.placements += pBase;
+    xp.streakBonus += place === 1 ? Math.round(pBase * gameStreakMultiplier(gameRun)) - pBase : 0;
+    c.gamesPlayed += 1;
+    if (place === 1) c.firstPlaces += 1;
+    if (place === 1 && lastAtHalf) c.comebacks += 1;
+    c.maxGameRun = Math.max(c.maxGameRun, gameRun);
+    c.longestGame = Math.max(c.longestGame, n);
+  });
+  c.partners = partners.size;
+  const challenges = BP_CHALLENGES.map(ch => {
+    const value = ch.value(c);
+    const done = value >= ch.goal;
+    if (done) xp.challenges += ch.xp;
+    return {
+      ...ch,
+      progress: Math.min(value, ch.goal),
+      done
+    };
+  });
+  const total = Object.values(xp).reduce((a, b) => a + b, 0);
+  return {
+    xp,
+    total,
+    ...levelFromXp(total),
+    challenges,
+    gamesPlayed: c.gamesPlayed,
+    roundRun,
+    gameRun,
+    roundMultiplier: roundStreakMultiplier(roundRun + 1),
+    // gilt für den nächsten Rundensieg
+    gameMultiplier: gameStreakMultiplier(gameRun + 1) // gilt für den nächsten Spielsieg
+  };
+}
+
+// Höchstes Level, das ein Spieler in irgendeiner Saison erreicht hat
+function bestLevelEver(playerId, data) {
+  return seasonsIn(data).reduce((best, s) => {
+    const bp = computeBattlePass(playerId, filterSeason(data, s).games);
+    return Math.max(best, bp.level);
+  }, 1);
+}
+
+// ---------- Belohnungen ----------
+// Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
+// Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
+const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join(", ")})`;
+const BP_REWARDS = [{
+  level: 1,
+  type: "title",
+  id: "t-neuling",
+  name: "Neuling"
+}, {
+  level: 2,
+  type: "plate",
+  id: "p-filz",
+  name: "Filz",
+  color: "#215c40",
+  image: grad("90deg", "#1b4d35", "#2f7d55")
+}, {
+  level: 3,
+  type: "emblem",
+  id: "e-kreuz",
+  name: "Kreuz",
+  symbol: "♣"
+}, {
+  level: 4,
+  type: "banner",
+  id: "b-spieltisch",
+  name: "Spieltisch",
+  color: "#1f4a34",
+  image: "radial-gradient(circle at 25% 15%, #3a7f5a, #173826 70%)"
+}, {
+  level: 5,
+  type: "frame",
+  id: "f-bronze",
+  name: "Bronze",
+  ring: "conic-gradient(#8a5a2b, #d9a46b, #6b4220, #d9a46b, #8a5a2b)"
+}, {
+  level: 6,
+  type: "title",
+  id: "t-fuchs",
+  name: "Fuchsjäger"
+}, {
+  level: 7,
+  type: "emblem",
+  id: "e-karo",
+  name: "Karo",
+  symbol: "♦",
+  red: true
+}, {
+  level: 8,
+  type: "plate",
+  id: "p-kartenruecken",
+  name: "Kartenrücken",
+  color: "#283d74",
+  image: "repeating-linear-gradient(45deg, #2b4280 0 6px, #213467 6px 12px)"
+}, {
+  level: 9,
+  type: "banner",
+  id: "b-abendrot",
+  name: "Abendrot",
+  color: "#6a3330",
+  image: grad("135deg", "#4a2347", "#9a4a2c")
+}, {
+  level: 10,
+  type: "frame",
+  id: "f-silber",
+  name: "Silber",
+  ring: "conic-gradient(#7d8995, #eef2f6, #6b7682, #eef2f6, #7d8995)"
+}, {
+  level: 11,
+  type: "title",
+  id: "t-re",
+  name: "Re-Ansager"
+}, {
+  level: 12,
+  type: "emblem",
+  id: "e-herz",
+  name: "Herz",
+  symbol: "♥",
+  red: true
+}, {
+  level: 13,
+  type: "plate",
+  id: "p-kupfer",
+  name: "Kupfer",
+  color: "#7a4a2a",
+  image: grad("90deg", "#6a3c22", "#a8653a")
+}, {
+  level: 14,
+  type: "banner",
+  id: "b-nacht",
+  name: "Nachthimmel",
+  color: "#15213f",
+  image: "radial-gradient(1.5px 1.5px at 18% 30%, #ffffffcc 50%, transparent 51%), radial-gradient(1px 1px at 62% 22%, #ffffffaa 50%, transparent 51%), radial-gradient(1.5px 1.5px at 82% 58%, #ffffffbb 50%, transparent 51%), radial-gradient(1px 1px at 40% 72%, #ffffff99 50%, transparent 51%), linear-gradient(160deg, #0d1730, #1f2f5c)"
+}, {
+  level: 15,
+  type: "frame",
+  id: "f-gold",
+  name: "Gold",
+  ring: "conic-gradient(#a07a1c, #f6d98a, #8a6414, #f6d98a, #a07a1c)"
+}, {
+  level: 16,
+  type: "title",
+  id: "t-kontra",
+  name: "Kontra-Kenner"
+}, {
+  level: 17,
+  type: "emblem",
+  id: "e-pik",
+  name: "Pik",
+  symbol: "♠"
+}, {
+  level: 18,
+  type: "plate",
+  id: "p-gold",
+  name: "Gold",
+  color: "#7a5c16",
+  image: grad("90deg", "#6a4f12", "#a17a1e", "#6a4f12")
+}, {
+  level: 19,
+  type: "banner",
+  id: "b-aurora",
+  name: "Aurora",
+  color: "#1d4a55",
+  image: grad("120deg", "#0f4038", "#256a78", "#46378a")
+}, {
+  level: 20,
+  type: "frame",
+  id: "f-smaragd",
+  name: "Smaragd",
+  ring: "conic-gradient(#1f7a52, #8be8b4, #145c3c, #8be8b4, #1f7a52)"
+}, {
+  level: 21,
+  type: "title",
+  id: "t-karlchen",
+  name: "Karlchen-Fänger"
+}, {
+  level: 22,
+  type: "emblem",
+  id: "e-krone",
+  name: "Krone",
+  symbol: "♛"
+}, {
+  level: 23,
+  type: "plate",
+  id: "p-aurora",
+  name: "Aurora",
+  color: "#2a4f6a",
+  image: grad("90deg", "#1a5a5e", "#4a3a8a")
+}, {
+  level: 24,
+  type: "banner",
+  id: "b-glut",
+  name: "Glut",
+  color: "#5a1f16",
+  image: grad("135deg", "#2e0c10", "#7e2a18", "#b8641c")
+}, {
+  level: 25,
+  type: "frame",
+  id: "f-diamant",
+  name: "Diamant",
+  ring: "conic-gradient(from 0deg, #7cb4fc, #e6f1ff, #c49bf3, #7cb4fc)",
+  spin: 6
+}, {
+  level: 26,
+  type: "title",
+  id: "t-solo",
+  name: "Solokönig"
+}, {
+  level: 27,
+  type: "emblem",
+  id: "e-fuchs",
+  name: "Fuchs",
+  symbol: "🦊"
+}, {
+  level: 28,
+  type: "plate",
+  id: "p-diamant",
+  name: "Diamant",
+  color: "#3a4f7a",
+  image: grad("90deg", "#2c5384", "#6a4596", "#2c5384")
+}, {
+  level: 29,
+  type: "banner",
+  id: "b-goldtisch",
+  name: "Goldener Tisch",
+  color: "#3d2e0c",
+  image: "radial-gradient(circle at 50% -10%, #7a5c16, #2a1f07 75%)"
+}, {
+  level: 30,
+  type: "frame",
+  id: "f-legende",
+  name: "Legende",
+  ring: "conic-gradient(#f98f87, #f0995b, #d7aa42, #65c98c, #7cb4fc, #c49bf3, #f98f87)",
+  spin: 3
+}, {
+  level: 30,
+  type: "title",
+  id: "t-legende",
+  name: "Doppelkopf-Legende"
+}];
+const BP_TYPES = {
+  banner: "Profilhintergrund",
+  frame: "Rahmen",
+  plate: "Namenshintergrund",
+  title: "Titel",
+  emblem: "Emblem"
+};
+const rewardById = id => BP_REWARDS.find(r => r.id === id);
+const equipped = (player, type) => {
+  const r = rewardById(player?.cosmetics?.[type]);
+  return r && r.type === type ? r : null;
+};
+const bgStyle = r => r ? {
+  backgroundColor: r.color,
+  backgroundImage: r.image
+} : {};
+// Profilhintergrund als Karte hinter dem Kopf der Spieler-Statistik
+const bannerCard = player => {
+  const b = equipped(player, "banner");
+  return b ? {
+    ...bgStyle(b),
+    padding: 14,
+    borderRadius: 16
+  } : {};
+};
+
+// ---------- Darstellung der Kosmetik ----------
+function PlayerAvatar({
+  player,
+  size = 52
+}) {
+  const frame = equipped(player, "frame");
+  const emblem = equipped(player, "emblem");
+  const ring = frame ? Math.max(3, Math.round(size / 16)) : 0;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "relative",
+      width: size,
+      height: size,
+      flexShrink: 0
+    }
+  }, frame && /*#__PURE__*/React.createElement("div", {
+    className: frame.spin ? "doko-spin" : undefined,
+    style: {
+      position: "absolute",
+      inset: 0,
+      borderRadius: "50%",
+      background: frame.ring,
+      animationDuration: frame.spin ? `${frame.spin}s` : undefined
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.statAvatar,
+      position: "absolute",
+      inset: ring,
+      width: "auto",
+      height: "auto",
+      fontSize: Math.round((size - 2 * ring) * (emblem && emblem.symbol.length > 1 ? 0.5 : 0.46)),
+      color: emblem?.red ? "#b3261e" : "#1a1a1a",
+      boxShadow: frame ? `0 0 0 2px ${C.bg}` : undefined
+    }
+  }, emblem ? emblem.symbol : player.name.charAt(0).toUpperCase()));
+}
+
+// Name mit ausgerüstetem Namenshintergrund
+function PlayerName({
+  player,
+  style
+}) {
+  const plate = equipped(player, "plate");
+  if (!plate) return /*#__PURE__*/React.createElement("span", {
+    style: style
+  }, player.name);
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.namePlate,
+      ...bgStyle(plate),
+      ...style
+    }
+  }, player.name);
+}
+
+// Kleine Vorschau einer Belohnung (Pass-Leiste und Spind)
+function RewardSwatch({
+  reward,
+  player
+}) {
+  if (reward.type === "plate") return /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.namePlate,
+      ...bgStyle(reward),
+      fontSize: 12
+    }
+  }, player?.name || "Name");
+  if (reward.type === "banner") return /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.swatchBanner,
+      ...bgStyle(reward)
+    }
+  });
+  if (reward.type === "title") return /*#__PURE__*/React.createElement("span", {
+    style: S.swatchTitle
+  }, "„", reward.name, "\"");
+  const preview = {
+    ...(player || {
+      name: "?"
+    }),
+    cosmetics: {
+      [reward.type]: reward.id
+    }
+  };
+  return /*#__PURE__*/React.createElement(PlayerAvatar, {
+    player: preview,
+    size: 38
+  });
+}
+
+// ---------- Übersicht + Detail ----------
+function BattlePassView({
+  data,
+  season,
+  update
+}) {
+  const [selectedId, setSelectedId] = useState(null);
+  const seasonGames = filterSeason(data, season).games;
+  const rows = data.players.map(p => ({
+    player: p,
+    bp: computeBattlePass(p.id, seasonGames)
+  })).sort((a, b) => b.bp.total - a.bp.total);
+  const selected = rows.find(r => r.player.id === selectedId);
+  if (selected) {
+    return /*#__PURE__*/React.createElement(BattlePassDetail, {
+      data: data,
+      player: selected.player,
+      bp: selected.bp,
+      season: season,
+      update: update,
+      onBack: () => setSelectedId(null)
+    });
+  }
+  const now = new Date();
+  const daysLeft = season === now.getFullYear() ? Math.max(0, Math.ceil((new Date(season, 11, 31, 23, 59, 59) - now) / 86400000)) : null;
+  return /*#__PURE__*/React.createElement("section", null, /*#__PURE__*/React.createElement("div", {
+    style: S.sectionHead
+  }, /*#__PURE__*/React.createElement("h2", {
+    style: S.h2
+  }, "Battle Pass ", season), daysLeft !== null && /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.pill,
+      ...S.pillOk
+    }
+  }, "noch ", daysLeft, " ", daysLeft === 1 ? "Tag" : "Tage")), /*#__PURE__*/React.createElement("p", {
+    style: S.hint
+  }, "XP gibt es für jede Runde, für Siege, Solos und Platzierungen. Siegesserien vervielfachen die XP. Antippen für Belohnungen, Aufträge und Spind."), data.players.length === 0 && /*#__PURE__*/React.createElement("div", {
+    style: S.emptyState
+  }, "Noch keine Spieler angelegt."), rows.map(({
+    player,
+    bp
+  }, i) => {
+    const title = equipped(player, "title");
+    const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
+    return /*#__PURE__*/React.createElement("div", {
+      key: player.id,
+      role: "button",
+      tabIndex: -1,
+      style: S.bpRow,
+      onClick: () => setSelectedId(player.id)
+    }, /*#__PURE__*/React.createElement(PlayerAvatar, {
+      player: player,
+      size: 44
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        minWidth: 0
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: S.bpRowTop
+    }, /*#__PURE__*/React.createElement(PlayerName, {
+      player: player,
+      style: {
+        fontSize: 15,
+        fontWeight: 600
+      }
+    }), boosted && /*#__PURE__*/React.createElement(Icon, {
+      name: "flame",
+      size: 15,
+      stroke: 2.2,
+      color: C.accent
+    })), title && /*#__PURE__*/React.createElement("div", {
+      style: S.bpTitleSmall
+    }, title.name), /*#__PURE__*/React.createElement("div", {
+      style: S.bpBar
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...S.bpBarFill,
+        width: `${bp.into / bp.needed * 100}%`
+      }
+    })), /*#__PURE__*/React.createElement("div", {
+      style: S.bpRowMeta
+    }, bp.total.toLocaleString("de-DE"), " XP · ", bp.gamesPlayed, " ", bp.gamesPlayed === 1 ? "Spiel" : "Spiele")), /*#__PURE__*/React.createElement(LevelBadge, {
+      bp: bp,
+      highlight: i === 0 && bp.total > 0
+    }), /*#__PURE__*/React.createElement("span", {
+      style: S.statRowArrow
+    }, /*#__PURE__*/React.createElement(Icon, {
+      name: "chevronRight",
+      size: 18
+    })));
+  }), /*#__PURE__*/React.createElement(XpRules, null));
+}
+function LevelBadge({
+  bp,
+  highlight
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpLevel,
+      ...(highlight ? S.bpLevelTop : {})
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: S.bpLevelLabel
+  }, "Level"), /*#__PURE__*/React.createElement("span", {
+    style: S.bpLevelValue
+  }, bp.level), bp.prestige > 0 && /*#__PURE__*/React.createElement("span", {
+    style: S.bpPrestige
+  }, "★ ", bp.prestige));
+}
+function BattlePassDetail({
+  data,
+  player,
+  bp,
+  season,
+  update,
+  onBack
+}) {
+  const best = bestLevelEver(player.id, data);
+  const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
+  const title = equipped(player, "title");
+  const banner = equipped(player, "banner");
+  const trackRef = useRef(null);
+  const nextIdx = BP_REWARDS.findIndex(r => r.level > bp.level);
+  const nextReward = nextIdx >= 0 ? BP_REWARDS[nextIdx] : null;
+  // In der Leiste markiert: die nächste Belohnung (oder die letzte, wenn alles erreicht ist)
+  const markIdx = nextIdx >= 0 ? nextIdx : BP_REWARDS.length - 1;
+
+  // Pass-Leiste so scrollen, dass das aktuelle Level sichtbar ist (nur waagerecht)
+  useEffect(() => {
+    const el = trackRef.current;
+    const cur = el && el.querySelector('[data-current="true"]');
+    if (el && cur) el.scrollLeft = Math.max(0, cur.offsetLeft - el.clientWidth / 2 + cur.clientWidth / 2);
+  }, []);
+  const equip = (type, id) => update(prev => ({
+    ...prev,
+    players: prev.players.map(p => p.id === player.id ? {
+      ...p,
+      cosmetics: {
+        ...(p.cosmetics || {}),
+        [type]: id
+      }
+    } : p)
+  }));
+  const xpRows = [["Runden gespielt", bp.xp.rounds, `${BP.ROUND_PLAYED} je Runde`], ["Runden gewonnen", bp.xp.roundWins, `${BP.ROUND_WON} je Sieg`], ["Solos", bp.xp.solos, `+${BP.SOLO_WON} gewonnen, +${BP.SOLO_LOST} Mut-Bonus`], ["Spiele abgeschlossen", bp.xp.games, `${BP.GAME_PLAYED} je Spiel`], ["Platzierungen", bp.xp.placements, "1. 100 · 2. 60 · 3. 30 · 4. 10"], ["Serien-Bonus", bp.xp.streakBonus, "durch Multiplikatoren"], ["Aufträge", bp.xp.challenges, `${bp.challenges.filter(c => c.done).length} von ${bp.challenges.length} erledigt`]];
+  return /*#__PURE__*/React.createElement("section", null, /*#__PURE__*/React.createElement("button", {
+    style: S.backBtn,
+    onClick: onBack
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "chevronLeft",
+    size: 18,
+    stroke: 2.4
+  }), "Zurück"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpHero,
+      ...(banner ? bgStyle(banner) : {})
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.bpHeroTop
+  }, /*#__PURE__*/React.createElement(PlayerAvatar, {
+    player: player,
+    size: 64
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement(PlayerName, {
+    player: player,
+    style: {
+      fontSize: 20,
+      fontWeight: 700
+    }
+  }), title && /*#__PURE__*/React.createElement("div", {
+    style: S.bpTitle
+  }, title.name), /*#__PURE__*/React.createElement("div", {
+    style: S.bpHeroSub
+  }, "Battle Pass ", season)), /*#__PURE__*/React.createElement(LevelBadge, {
+    bp: bp,
+    highlight: true
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpBar,
+      height: 10,
+      marginTop: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpBarFill,
+      width: `${bp.into / bp.needed * 100}%`
+    }
+  })), /*#__PURE__*/React.createElement("div", {
+    style: S.bpHeroMeta
+  }, /*#__PURE__*/React.createElement("span", null, bp.into.toLocaleString("de-DE"), " / ", bp.needed.toLocaleString("de-DE"), " XP", bp.level < BP.MAX_LEVEL ? ` bis Level ${bp.level + 1}` : " bis zum nächsten Prestige-Stern"), /*#__PURE__*/React.createElement("span", null, bp.total.toLocaleString("de-DE"), " XP gesamt")), nextReward && /*#__PURE__*/React.createElement("div", {
+    style: S.bpNext
+  }, "Nächste Belohnung auf Level ", nextReward.level, ": ", BP_TYPES[nextReward.type], " „", nextReward.name, "\"")), /*#__PURE__*/React.createElement("div", {
+    style: S.statGroupLabel
+  }, "Aktiver Bonus"), /*#__PURE__*/React.createElement("div", {
+    style: S.bpBonus
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "flame",
+    size: 20,
+    stroke: 2.1,
+    color: boosted ? C.accent : C.textDim
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0,
+      display: "flex",
+      flexDirection: "column",
+      gap: 6
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.bpBonusLine
+  }, bp.roundMultiplier > 1 ? /*#__PURE__*/React.createElement(React.Fragment, null, "Nächster Rundensieg zählt ", /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.accent
+    }
+  }, fmtMult(bp.roundMultiplier)), /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, " · ", bp.roundRun, " Runden in Folge gewonnen")) : /*#__PURE__*/React.createElement(React.Fragment, null, "Runden-Serie: ", bp.roundRun, " in Folge gewonnen", /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, " · ab 3 in Folge zählt jeder Rundensieg ×1,25"))), /*#__PURE__*/React.createElement("div", {
+    style: S.bpBonusLine
+  }, bp.gameMultiplier > 1 ? /*#__PURE__*/React.createElement(React.Fragment, null, "Nächster Spielsieg bringt ", /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.accent
+    }
+  }, fmtMult(bp.gameMultiplier)), " Platzierungs-XP", /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, " ", "· ", bp.gameRun, " ", bp.gameRun === 1 ? "Spiel" : "Spiele", " in Folge auf Platz 1")) : /*#__PURE__*/React.createElement(React.Fragment, null, "Spiel-Serie: noch keine", /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, " · wer 2 Spiele in Folge gewinnt, bekommt ×1,5 auf die Platzierung"))))), /*#__PURE__*/React.createElement("div", {
+    style: S.statGroupLabel
+  }, "Belohnungen"), /*#__PURE__*/React.createElement("div", {
+    ref: trackRef,
+    style: S.bpTrack
+  }, BP_REWARDS.map((r, idx) => {
+    const unlocked = r.level <= best;
+    const current = idx === markIdx;
+    return /*#__PURE__*/React.createElement("div", {
+      key: r.id,
+      "data-current": current ? "true" : undefined,
+      style: {
+        ...S.bpTile,
+        ...(current ? S.bpTileCurrent : {}),
+        ...(unlocked ? {} : S.bpTileLocked)
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: S.bpTileLevel
+    }, /*#__PURE__*/React.createElement("span", null, "Lv ", r.level), /*#__PURE__*/React.createElement(Icon, {
+      name: unlocked ? "check" : "lock",
+      size: 13,
+      stroke: 2.4,
+      color: unlocked ? C.green : C.textDim
+    })), /*#__PURE__*/React.createElement("div", {
+      style: S.bpTileSwatch
+    }, /*#__PURE__*/React.createElement(RewardSwatch, {
+      reward: r,
+      player: player
+    })), /*#__PURE__*/React.createElement("div", {
+      style: S.bpTileName
+    }, r.name), /*#__PURE__*/React.createElement("div", {
+      style: S.bpTileType
+    }, BP_TYPES[r.type]));
+  })), best > bp.level && /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...S.hint,
+      marginTop: 8
+    }
+  }, "Freigeschaltet bis Level ", best, " (aus einer früheren Saison). Belohnungen bleiben dauerhaft erhalten."), /*#__PURE__*/React.createElement("div", {
+    style: S.statGroupLabel
+  }, "Spind"), /*#__PURE__*/React.createElement("div", {
+    style: S.bpLocker
+  }, Object.keys(BP_TYPES).map(type => {
+    const items = BP_REWARDS.filter(r => r.type === type && r.level <= best);
+    const current = player.cosmetics?.[type] || null;
+    return /*#__PURE__*/React.createElement("div", {
+      key: type,
+      style: S.bpLockerRow
+    }, /*#__PURE__*/React.createElement("div", {
+      style: S.bpLockerLabel
+    }, BP_TYPES[type]), /*#__PURE__*/React.createElement("div", {
+      style: S.bpLockerItems
+    }, /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...S.bpChip,
+        ...(current ? {} : S.bpChipActive)
+      },
+      onClick: () => equip(type, null)
+    }, "Keins"), items.map(r => /*#__PURE__*/React.createElement("button", {
+      key: r.id,
+      style: {
+        ...S.bpChip,
+        ...(current === r.id ? S.bpChipActive : {})
+      },
+      onClick: () => equip(type, r.id),
+      "aria-pressed": current === r.id
+    }, r.name)), items.length === 0 && /*#__PURE__*/React.createElement("span", {
+      style: S.bpLockerEmpty
+    }, "noch nichts freigeschaltet")));
+  })), /*#__PURE__*/React.createElement("div", {
+    style: S.statGroupLabel
+  }, "Aufträge"), /*#__PURE__*/React.createElement("div", {
+    style: S.standingCard
+  }, bp.challenges.map((ch, i) => /*#__PURE__*/React.createElement("div", {
+    key: ch.id,
+    style: {
+      ...S.bpChallenge,
+      ...(i === 0 ? {
+        borderTop: "none"
+      } : {})
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.bpCheck,
+      ...(ch.done ? S.bpCheckDone : {})
+    }
+  }, ch.done && /*#__PURE__*/React.createElement(Icon, {
+    name: "check",
+    size: 14,
+    stroke: 3,
+    color: "#fff"
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.bpChallengeName
+  }, ch.name), /*#__PURE__*/React.createElement("div", {
+    style: S.bpChallengeText
+  }, ch.text), !ch.done && ch.goal > 1 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpBar,
+      height: 5,
+      marginTop: 6
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpBarFill,
+      width: `${ch.progress / ch.goal * 100}%`
+    }
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: S.bpChallengeXp
+  }, /*#__PURE__*/React.createElement("div", null, "+", ch.xp), !ch.done && ch.goal > 1 && /*#__PURE__*/React.createElement("div", {
+    style: S.bpChallengeProgress
+  }, ch.progress, "/", ch.goal))))), /*#__PURE__*/React.createElement("div", {
+    style: S.statGroupLabel
+  }, "Woher die XP kommen"), /*#__PURE__*/React.createElement("div", {
+    style: S.standingCard
+  }, xpRows.map(([label, value, hint], i) => /*#__PURE__*/React.createElement("div", {
+    key: label,
+    style: {
+      ...S.bpXpRow,
+      ...(i === 0 ? {
+        borderTop: "none"
+      } : {})
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.bpXpLabel
+  }, label), /*#__PURE__*/React.createElement("div", {
+    style: S.bpXpHint
+  }, hint)), /*#__PURE__*/React.createElement("span", {
+    style: S.bpXpValue
+  }, value.toLocaleString("de-DE")))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.bpXpRow,
+      ...S.bpXpTotal
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1
+    }
+  }, "Gesamt"), /*#__PURE__*/React.createElement("span", {
+    style: S.bpXpValue
+  }, bp.total.toLocaleString("de-DE"), " XP"))), /*#__PURE__*/React.createElement(XpRules, null));
+}
+
+// Aufklappbare Erklärung der Regeln
+function XpRules() {
+  const [open, setOpen] = useState(false);
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 18
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    style: S.btnTextGhost,
+    onClick: () => setOpen(o => !o)
+  }, open ? "Regeln ausblenden" : "So funktioniert der Battle Pass"), open && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.standingCard,
+      fontSize: 13,
+      lineHeight: 1.6,
+      color: C.textDim
+    }
+  }, /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: "0 0 8px"
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, "XP pro Spiel:"), " ", BP.ROUND_PLAYED, " je Runde, +", BP.ROUND_WON, " je gewonnener Runde, +", BP.SOLO_WON, " für ein gewonnenes Solo, +", BP.SOLO_LOST, " Mut-Bonus für ein verlorenes Solo,", " ", BP.GAME_PLAYED, " für jedes abgeschlossene Spiel und für die Platzierung 100 / 60 / 30 / 10."), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: "0 0 8px"
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, "Siegesserien:"), " Ab 3 gewonnenen Runden in Folge zählt jeder Rundensieg ×1,25, ab 5 ×1,5, ab 8 ×2 (auch über Spiele hinweg). Wer mehrere Spiele in Folge gewinnt, bekommt für die Platzierung ×1,5 (2. Sieg in Folge) bzw. ×2 (ab dem 3.)."), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: "0 0 8px"
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, "Level:"), " Level 1 → 2 kostet 150 XP, jedes weitere 20 XP mehr. Nach Level", " ", BP.MAX_LEVEL, " gibt es je ", BP.PRESTIGE_XP.toLocaleString("de-DE"), " XP einen Prestige-Stern."), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: 0
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, "Saisons:"), " Jede Saison beginnt bei Level 1. Freigeschaltete Belohnungen bleiben für immer im Spind. Ausgerüstetes ist für alle in der Gruppe sichtbar.")));
 }
 
 // ============================================================
@@ -565,6 +1574,8 @@ function App() {
   // Gewählte Saison für Statistik/Ranglisten/Duelle (Jahr oder "all")
   const [season, setSeason] = useState(currentSeason);
   const seasonData = useMemo(() => filterSeason(data, season), [data, season]);
+  // Der Battle Pass gilt immer für eine einzelne Saison
+  const passSeason = season === "all" ? currentSeason() : season;
 
   // Öffnet ein Bestätigungs-Overlay und ruft onConfirm bei Bestätigung.
   const confirm = useCallback(opts => {
@@ -644,6 +1655,9 @@ function App() {
           box-shadow: none;
         }
         button::-moz-focus-inner { border: 0; }
+        @keyframes doko-spin { to { transform: rotate(360deg); } }
+        .doko-spin { animation: doko-spin linear infinite; }
+        @media (prefers-reduced-motion: reduce) { .doko-spin { animation: none; } }
       `), /*#__PURE__*/React.createElement(Header, null), /*#__PURE__*/React.createElement(Nav, {
     tab: tab,
     setTab: setTab
@@ -666,7 +1680,17 @@ function App() {
   }), tab === "duelle" && /*#__PURE__*/React.createElement(HeadToHeadView, {
     key: season,
     data: seasonData
-  }), tab === "spieler" && /*#__PURE__*/React.createElement(PlayerManager, {
+  }), tab === "pass" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(SeasonBar, {
+    data: data,
+    season: passSeason,
+    setSeason: setSeason,
+    allowAll: false
+  }), /*#__PURE__*/React.createElement(BattlePassView, {
+    key: passSeason,
+    data: data,
+    season: passSeason,
+    update: update
+  })), tab === "spieler" && /*#__PURE__*/React.createElement(PlayerManager, {
     data: data,
     update: update,
     confirm: confirm
@@ -735,6 +1759,26 @@ function Header() {
 // Schrift daneben wählen (fett/kleine Schrift -> eher 2.2, große -> 2).
 // ============================================================
 const ICONS = {
+  award: [["circle", {
+    cx: 12,
+    cy: 8,
+    r: 6
+  }], ["path", {
+    d: "M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"
+  }]],
+  lock: [["rect", {
+    x: 3,
+    y: 11,
+    width: 18,
+    height: 11,
+    rx: 2,
+    ry: 2
+  }], ["path", {
+    d: "M7 11V7a5 5 0 0 1 10 0v4"
+  }]],
+  check: [["path", {
+    d: "M20 6 9 17l-5-5"
+  }]],
   spade: [["path", {
     d: "M5 9c-1.5 1.5-3 3.2-3 5.5A5.5 5.5 0 0 0 7.5 20c1.8 0 3-.5 4.5-2 1.5 1.5 2.7 2 4.5 2a5.5 5.5 0 0 0 5.5-5.5c0-2.3-1.5-4-3-5.5l-7-7-7 7Z"
   }], ["path", {
@@ -938,6 +1982,10 @@ function Nav({
     id: "duelle",
     label: "Duelle",
     icon: "swords"
+  }, {
+    id: "pass",
+    label: "Pass",
+    icon: "award"
   }, {
     id: "spieler",
     label: "Spieler",
@@ -2315,7 +3363,9 @@ function RankingTable({
       }
     }, place), /*#__PURE__*/React.createElement("span", {
       style: S.rankName
-    }, r.player.name), /*#__PURE__*/React.createElement("span", {
+    }, /*#__PURE__*/React.createElement(PlayerName, {
+      player: r.player
+    })), /*#__PURE__*/React.createElement("span", {
       style: S.rankSub
     }, metric.unit === "rounds" ? `${r.stats.roundsPlayed} ${r.stats.roundsPlayed === 1 ? "Runde" : "Runden"}` : `${r.stats.gamesPlayed} ${r.stats.gamesPlayed === 1 ? "Spiel" : "Spiele"}`), /*#__PURE__*/React.createElement("span", {
       style: S.rankValue
@@ -2935,7 +3985,9 @@ function StatsView({
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: S.statRowName
-  }, player.name), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(PlayerName, {
+    player: player
+  })), /*#__PURE__*/React.createElement("div", {
     style: S.statRowMeta
   }, stats.gamesPlayed === 0 ? "noch keine Spiele" : `${stats.gameWins} von ${stats.gamesPlayed} Spiel${stats.gamesPlayed === 1 ? "" : "en"} gewonnen`)), stats.gamesPlayed > 0 && /*#__PURE__*/React.createElement("div", {
     style: S.statRowValueWrap
@@ -2996,17 +4048,24 @@ function PlayerStatDetail({
     size: 18,
     stroke: 2.4
   }), "Zur\xFCck"), /*#__PURE__*/React.createElement("div", {
-    style: S.statHeader
-  }, /*#__PURE__*/React.createElement("div", {
-    style: S.statAvatar
-  }, player.name.charAt(0).toUpperCase()), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...S.statHeader,
+      ...bannerCard(player)
+    }
+  }, /*#__PURE__*/React.createElement(PlayerAvatar, {
+    player: player
+  }), /*#__PURE__*/React.createElement("div", {
     style: {
       flex: 1,
       minWidth: 0
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: S.statName
-  }, player.name), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(PlayerName, {
+    player: player
+  })), equipped(player, "title") && /*#__PURE__*/React.createElement("div", {
+    style: S.bpTitle
+  }, equipped(player, "title").name), /*#__PURE__*/React.createElement("div", {
     style: S.statSub
   }, plural(stats.gamesPlayed, "Spiel", "Spiele"), " · ", plural(stats.roundsPlayed, "Runde", "Runden")), streakText && /*#__PURE__*/React.createElement("span", {
     style: {
@@ -3962,6 +5021,336 @@ const S = {
     color: C.textDim,
     marginTop: 8,
     lineHeight: 1.5
+  },
+  // ---- Battle Pass ----
+  namePlate: {
+    display: "inline-block",
+    maxWidth: "100%",
+    padding: "2px 10px",
+    borderRadius: 999,
+    color: "#f4f7fa",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    verticalAlign: "middle",
+    boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.12)"
+  },
+  swatchBanner: {
+    width: 64,
+    height: 38,
+    borderRadius: 8,
+    boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.12)"
+  },
+  swatchTitle: {
+    fontSize: 12,
+    fontWeight: 700,
+    color: C.accent,
+    textAlign: "center",
+    lineHeight: 1.3
+  },
+  bpRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    padding: "12px 12px 12px 14px",
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12,
+    marginBottom: 8,
+    cursor: "pointer",
+    outline: "none",
+    WebkitTapHighlightColor: "transparent"
+  },
+  bpRowTop: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    minWidth: 0
+  },
+  bpRowMeta: {
+    fontSize: 11.5,
+    color: C.textDim,
+    marginTop: 4,
+    fontVariantNumeric: "tabular-nums"
+  },
+  bpTitleSmall: {
+    fontSize: 11.5,
+    fontWeight: 600,
+    color: C.accent,
+    marginTop: 2
+  },
+  bpTitle: {
+    fontSize: 13,
+    fontWeight: 700,
+    color: C.accent,
+    marginTop: 3
+  },
+  bpBar: {
+    height: 7,
+    background: "rgb(0 0 0 / 0.35)",
+    borderRadius: 999,
+    overflow: "hidden",
+    marginTop: 7
+  },
+  bpBarFill: {
+    height: "100%",
+    minWidth: 4,
+    borderRadius: 999,
+    backgroundColor: C.accent,
+    backgroundImage: "linear-gradient(90deg in oklch, #c8992f, #f2d27a)"
+  },
+  bpLevel: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 52,
+    padding: "6px 8px",
+    background: C.panel2,
+    border: `1px solid ${C.line}`,
+    borderRadius: 10,
+    flexShrink: 0
+  },
+  bpLevelTop: {
+    background: "rgb(224 182 79 / 0.16)",
+    borderColor: "rgb(224 182 79 / 0.5)"
+  },
+  bpLevelLabel: {
+    fontSize: 9.5,
+    fontWeight: 700,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: C.textDim
+  },
+  bpLevelValue: {
+    fontSize: 22,
+    fontWeight: 800,
+    lineHeight: 1.1,
+    color: C.text,
+    fontVariantNumeric: "tabular-nums"
+  },
+  bpPrestige: {
+    fontSize: 10.5,
+    fontWeight: 700,
+    color: C.accent
+  },
+  bpHero: {
+    padding: 16,
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 16,
+    marginBottom: 6
+  },
+  bpHeroTop: {
+    display: "flex",
+    alignItems: "center",
+    gap: 14
+  },
+  bpHeroSub: {
+    fontSize: 12,
+    color: C.textDim,
+    marginTop: 4
+  },
+  bpHeroMeta: {
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: "4px 12px",
+    fontSize: 12,
+    color: C.textDim,
+    marginTop: 6,
+    fontVariantNumeric: "tabular-nums"
+  },
+  bpNext: {
+    fontSize: 12.5,
+    color: C.text,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTop: `1px solid ${C.line}`
+  },
+  bpBonus: {
+    display: "flex",
+    gap: 12,
+    padding: "12px 14px",
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12
+  },
+  bpBonusLine: {
+    fontSize: 13.5,
+    lineHeight: 1.6
+  },
+  bpBonusHint: {
+    fontSize: 12,
+    color: C.textDim
+  },
+  // Waagerechte Belohnungsleiste mit ausgeblendeten Rändern
+  bpTrack: {
+    display: "flex",
+    gap: 8,
+    overflowX: "auto",
+    padding: "2px 16px 8px",
+    margin: "0 -20px",
+    scrollSnapType: "x proximity",
+    WebkitMaskImage: "linear-gradient(90deg, transparent, black 6% 94%, transparent)",
+    maskImage: "linear-gradient(90deg, transparent, black 6% 94%, transparent)"
+  },
+  bpTile: {
+    flex: "0 0 104px",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 6,
+    padding: "10px 8px",
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12,
+    scrollSnapAlign: "center"
+  },
+  bpTileCurrent: {
+    borderColor: C.accent,
+    background: C.panel2
+  },
+  bpTileLocked: {
+    opacity: 0.5
+  },
+  bpTileLevel: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    alignSelf: "stretch",
+    fontSize: 11,
+    fontWeight: 700,
+    color: C.textDim
+  },
+  bpTileSwatch: {
+    height: 44,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    maxWidth: "100%"
+  },
+  bpTileName: {
+    fontSize: 12.5,
+    fontWeight: 700,
+    textAlign: "center",
+    lineHeight: 1.25
+  },
+  bpTileType: {
+    fontSize: 10.5,
+    color: C.textDim,
+    textAlign: "center"
+  },
+  bpLocker: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 12,
+    padding: "12px 14px",
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12
+  },
+  bpLockerRow: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6
+  },
+  bpLockerLabel: {
+    fontSize: 12,
+    color: C.textDim
+  },
+  bpLockerItems: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 6
+  },
+  bpLockerEmpty: {
+    fontSize: 12,
+    color: C.textDim,
+    alignSelf: "center"
+  },
+  bpChip: {
+    padding: "6px 11px",
+    background: C.panel2,
+    color: C.text,
+    border: `1px solid ${C.line}`,
+    borderRadius: 999,
+    fontSize: 12.5,
+    fontWeight: 600,
+    cursor: "pointer",
+    outline: "none"
+  },
+  bpChipActive: {
+    background: C.accent,
+    color: "#1a1a1a",
+    borderColor: C.accent
+  },
+  bpChallenge: {
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    padding: "10px 0",
+    borderTop: `1px solid ${C.line}`
+  },
+  bpCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    background: C.panel2,
+    border: `1px solid ${C.line}`,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0
+  },
+  bpCheckDone: {
+    background: C.green,
+    borderColor: C.green
+  },
+  bpChallengeName: {
+    fontSize: 14,
+    fontWeight: 600
+  },
+  bpChallengeText: {
+    fontSize: 12,
+    color: C.textDim,
+    marginTop: 1
+  },
+  bpChallengeXp: {
+    textAlign: "right",
+    fontSize: 13,
+    fontWeight: 800,
+    color: C.accent,
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0
+  },
+  bpChallengeProgress: {
+    fontSize: 11,
+    fontWeight: 600,
+    color: C.textDim
+  },
+  bpXpRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    padding: "9px 0",
+    borderTop: `1px solid ${C.line}`
+  },
+  bpXpLabel: {
+    fontSize: 14
+  },
+  bpXpHint: {
+    fontSize: 11.5,
+    color: C.textDim
+  },
+  bpXpValue: {
+    fontSize: 15,
+    fontWeight: 800,
+    fontVariantNumeric: "tabular-nums"
+  },
+  bpXpTotal: {
+    fontWeight: 700,
+    color: C.accent
   },
   // ---- Saison-Auswahl ----
   seasonWrap: {

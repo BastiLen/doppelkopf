@@ -75,6 +75,22 @@ wertet nur aus.
   Bereichen: jedes Jahr mit Spielen, das aktuelle Jahr (vorausgewählt) und
   „Alle Saisons". Nichts Zusätzliches gespeichert; Spiel- und Spieler-Tab
   zeigen weiterhin alles.
+- **Battle Pass (Tab „Pass"):** ein Pass pro Saison. XP werden aus den
+  Spielen der Saison ABGELEITET (`computeBattlePass`, nie gespeichert):
+  10 je Runde, +15 je Rundensieg, +40 gewonnenes Solo, +10 Mut-Bonus für
+  ein verlorenes Solo, 50 je Spiel, Platzierung 100/60/30/10. Multiplikatoren:
+  Runden-Siegesserie (spielübergreifend) ab 3 ×1,25, ab 5 ×1,5, ab 8 ×2 auf
+  den Rundensieg; Spielsiege in Folge 2. ×1,5, ab 3. ×2 auf die Platzierung.
+  12 Aufträge (`BP_CHALLENGES`) mit festen Bonus-XP. Level-Kosten
+  150 + 20 × (Level − 1); Level 30 ist Maximum (bei 12.470 XP), danach je
+  1.000 XP ein Prestige-Stern. 31 Belohnungen (`BP_REWARDS`) in 5 Arten:
+  Profilhintergrund, Rahmen, Namenshintergrund, Titel, Emblem.
+  Freigeschaltet = bestes Level aus IRGENDEINER Saison (`bestLevelEver`).
+  Gespeichert wird nur die Ausrüstung: `players[].cosmetics = { banner,
+  frame, plate, title, emblem }` (Item-IDs oder null). Sichtbar über
+  `PlayerAvatar` / `PlayerName` in Pass, Statistik (Liste + Detail) und
+  Rangliste. Animierte Rahmen nutzen die Klasse `doko-spin` (respektiert
+  „Bewegung reduzieren").
 - Ranglisten: gleicher angezeigter Wert => geteilter Rang (1, 2, 2, 4)
 - **Gewichtete Kennzahlen (Bayes-Durchschnitt):** Damit wenige Spiele nicht
   gleich viel zählen wie viele, startet jeder rechnerisch mit
