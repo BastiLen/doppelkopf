@@ -531,6 +531,7 @@ function SeasonBar({
   return /*#__PURE__*/React.createElement("div", {
     style: S.seasonWrap
   }, /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.seasonBar
   }, /*#__PURE__*/React.createElement("label", {
     htmlFor: "season-select",
@@ -812,7 +813,42 @@ function bestLevelEver(playerId, data) {
 // ---------- Belohnungen ----------
 // Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
+// Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
+// Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join(", ")})`;
+// Weicher Lichtschein (elliptisch, läuft nach außen aus)
+const glow = (w, h, x, y, color) => `radial-gradient(ellipse ${w}% ${h}% at ${x}% ${y}%, ${color}, transparent 70%)`;
+
+// Sternenfeld als kachelbare SVG-Grafik (400 × 600 px), mit festem Startwert,
+// damit es auf allen Geräten gleich aussieht. tints = Farben einzelner Sterne.
+function starField(seed, count, tints) {
+  let s = seed;
+  const rnd = () => ((s = s * 16807 % 2147483647) - 1) / 2147483646;
+  let dots = "";
+  for (let i = 0; i < count; i++) {
+    const x = (rnd() * 400).toFixed(1);
+    const y = (rnd() * 600).toFixed(1);
+    // Viele feine Sterne, wenige helle mit kleinem Lichthof
+    const big = rnd() < 0.05;
+    const r = big ? 1.0 + rnd() * 0.6 : 0.3 + rnd() * 0.55;
+    const color = rnd() < 0.3 ? tints[Math.floor(rnd() * tints.length)] : "#ffffff";
+    const op = (big ? 0.9 + rnd() * 0.1 : 0.3 + rnd() * 0.65).toFixed(2);
+    if (big) dots += `<circle cx="${x}" cy="${y}" r="${(r * 2).toFixed(1)}" fill="${color}" opacity="0.22"/>`;
+    dots += `<circle cx="${x}" cy="${y}" r="${r.toFixed(2)}" fill="${color}" opacity="${op}"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600">${dots}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+// Galaxie: Sterne oben, darunter dunkle Staubschleier, Nebelwolken, Grundverlauf
+function galaxy(seed, {
+  base,
+  nebula,
+  dust,
+  tints
+}) {
+  return [starField(seed, 340, tints), glow(45, 16, 30, 30, dust), glow(40, 14, 72, 58, dust), glow(35, 12, 25, 80, dust), glow(75, 30, 85, 8, nebula[0]), glow(65, 22, 10, 35, nebula[1]), glow(60, 20, 80, 50, nebula[0]), glow(55, 18, 20, 70, nebula[2]), glow(70, 25, 60, 92, nebula[1]), grad("165deg", ...base)].join(", ");
+}
 const BP_REWARDS = [{
   level: 1,
   type: "title",
@@ -837,7 +873,7 @@ const BP_REWARDS = [{
   id: "b-spieltisch",
   name: "Spieltisch",
   color: "#1f4a34",
-  image: "radial-gradient(circle at 25% 15%, #3a7f5a, #173826 70%)"
+  image: [glow(80, 50, 30, 10, "rgb(90 190 130 / 0.45)"), glow(70, 45, 85, 70, "rgb(20 60 40 / 0.6)"), grad("170deg", "#2a6a49", "#163a28", "#0f2a1d")].join(", ")
 }, {
   level: 5,
   type: "frame",
@@ -869,7 +905,7 @@ const BP_REWARDS = [{
   id: "b-abendrot",
   name: "Abendrot",
   color: "#6a3330",
-  image: grad("135deg", "#4a2347", "#9a4a2c")
+  image: [glow(90, 45, 80, 8, "rgb(255 170 90 / 0.55)"), glow(70, 40, 20, 30, "rgb(220 90 120 / 0.4)"), grad("180deg", "#7a3a52", "#a14a35", "#4a2340", "#221326")].join(", ")
 }, {
   level: 10,
   type: "frame",
@@ -901,7 +937,7 @@ const BP_REWARDS = [{
   id: "b-nacht",
   name: "Nachthimmel",
   color: "#15213f",
-  image: "radial-gradient(1.5px 1.5px at 18% 30%, #ffffffcc 50%, transparent 51%), radial-gradient(1px 1px at 62% 22%, #ffffffaa 50%, transparent 51%), radial-gradient(1.5px 1.5px at 82% 58%, #ffffffbb 50%, transparent 51%), radial-gradient(1px 1px at 40% 72%, #ffffff99 50%, transparent 51%), linear-gradient(160deg, #0d1730, #1f2f5c)"
+  image: [starField(14, 200, ["#cfe0ff", "#fff3d6"]), glow(80, 40, 50, 0, "rgb(70 110 200 / 0.35)"), grad("175deg", "#1c2d5c", "#0f1a38", "#080f22")].join(", ")
 }, {
   level: 15,
   type: "frame",
@@ -932,7 +968,7 @@ const BP_REWARDS = [{
   id: "b-aurora",
   name: "Aurora",
   color: "#1d4a55",
-  image: grad("120deg", "#0f4038", "#256a78", "#46378a")
+  image: [glow(90, 30, 30, 15, "rgb(80 230 170 / 0.45)"), glow(70, 30, 80, 35, "rgb(120 90 230 / 0.45)"), glow(60, 25, 45, 60, "rgb(60 180 200 / 0.3)"), grad("180deg", "#0c2f3a", "#0d2230", "#0a1420")].join(", ")
 }, {
   level: 20,
   type: "frame",
@@ -963,7 +999,7 @@ const BP_REWARDS = [{
   id: "b-glut",
   name: "Glut",
   color: "#5a1f16",
-  image: grad("135deg", "#2e0c10", "#7e2a18", "#b8641c")
+  image: [glow(100, 40, 50, 105, "rgb(255 140 40 / 0.6)"), glow(60, 30, 20, 80, "rgb(230 70 30 / 0.45)"), glow(50, 25, 85, 60, "rgb(200 50 30 / 0.35)"), grad("180deg", "#1a0809", "#3e1210", "#7a2a14")].join(", ")
 }, {
   level: 25,
   type: "frame",
@@ -971,6 +1007,18 @@ const BP_REWARDS = [{
   name: "Diamant",
   ring: "conic-gradient(from 0deg, #7cb4fc, #e6f1ff, #c49bf3, #7cb4fc)",
   spin: 6
+}, {
+  level: 25,
+  type: "banner",
+  id: "b-galaxie-gruen",
+  name: "Grüne Galaxie",
+  color: "#0a2a20",
+  image: galaxy(2501, {
+    base: ["#06140f", "#0c3326", "#071b14"],
+    nebula: ["rgb(70 220 150 / 0.5)", "rgb(30 160 130 / 0.42)", "rgb(140 230 170 / 0.3)"],
+    dust: "rgb(2 10 6 / 0.65)",
+    tints: ["#b6ffd9", "#d8fff0"]
+  })
 }, {
   level: 26,
   type: "title",
@@ -982,6 +1030,18 @@ const BP_REWARDS = [{
   id: "e-fuchs",
   name: "Fuchs",
   symbol: "🦊"
+}, {
+  level: 27,
+  type: "banner",
+  id: "b-galaxie-blau",
+  name: "Blaue Galaxie",
+  color: "#0b1a44",
+  image: galaxy(2701, {
+    base: ["#050a22", "#0e2257", "#060c28"],
+    nebula: ["rgb(90 150 255 / 0.5)", "rgb(50 100 220 / 0.42)", "rgb(140 190 255 / 0.3)"],
+    dust: "rgb(2 4 16 / 0.65)",
+    tints: ["#bcd4ff", "#e2ecff"]
+  })
 }, {
   level: 28,
   type: "plate",
@@ -995,7 +1055,7 @@ const BP_REWARDS = [{
   id: "b-goldtisch",
   name: "Goldener Tisch",
   color: "#3d2e0c",
-  image: "radial-gradient(circle at 50% -10%, #7a5c16, #2a1f07 75%)"
+  image: [glow(80, 45, 50, 0, "rgb(255 210 110 / 0.5)"), glow(60, 35, 50, 30, "rgb(200 150 40 / 0.3)"), grad("180deg", "#5a4210", "#2e2208", "#160f03")].join(", ")
 }, {
   level: 30,
   type: "frame",
@@ -1008,6 +1068,18 @@ const BP_REWARDS = [{
   type: "title",
   id: "t-legende",
   name: "Doppelkopf-Legende"
+}, {
+  level: 30,
+  type: "banner",
+  id: "b-galaxie-violett",
+  name: "Violette Galaxie",
+  color: "#24103d",
+  image: galaxy(3001, {
+    base: ["#12061f", "#2c0f4a", "#170828"],
+    nebula: ["rgb(185 100 240 / 0.55)", "rgb(130 60 200 / 0.45)", "rgb(160 80 220 / 0.32)"],
+    dust: "rgb(6 0 14 / 0.65)",
+    tints: ["#e6c8ff", "#f3e6ff", "#c9a6ff"]
+  })
 }];
 const BP_TYPES = {
   banner: "Profilhintergrund",
@@ -1239,6 +1311,9 @@ function BattlePassDetail({
   onBack
 }) {
   useBackdrop(setBackdrop, equipped(player, "banner"));
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [player.id]);
   const best = bestLevelEver(player.id, data);
   const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
   const title = equipped(player, "title");
@@ -1274,6 +1349,7 @@ function BattlePassDetail({
     size: 18,
     stroke: 2.4
   }), "Zurück"), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: {
       ...S.bpHero,
       ...(banner ? S.bpHeroOnBackdrop : {})
@@ -1319,6 +1395,7 @@ function BattlePassDetail({
   }, "Nächste Belohnung auf Level ", nextReward.level, ": ", BP_TYPES[nextReward.type], " „", nextReward.name, "\"")), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Aktiver Bonus"), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.bpBonus
   }, /*#__PURE__*/React.createElement(Icon, {
     name: "flame",
@@ -1364,7 +1441,8 @@ function BattlePassDetail({
     return /*#__PURE__*/React.createElement("div", {
       key: r.id,
       "data-current": current ? "true" : undefined,
-      style: {
+      className: "doko-card",
+    style: {
         ...S.bpTile,
         ...(current ? S.bpTileCurrent : {}),
         ...(unlocked ? {} : S.bpTileLocked)
@@ -1394,6 +1472,7 @@ function BattlePassDetail({
   }, "Freigeschaltet bis Level ", best, " (aus einer früheren Saison). Belohnungen bleiben dauerhaft erhalten."), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Spind"), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.bpLocker
   }, Object.keys(BP_TYPES).map(type => {
     const items = BP_REWARDS.filter(r => r.type === type && r.level <= best);
@@ -1425,6 +1504,7 @@ function BattlePassDetail({
   })), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Aufträge"), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.standingCard
   }, bp.challenges.map((ch, i) => /*#__PURE__*/React.createElement("div", {
     key: ch.id,
@@ -1471,6 +1551,7 @@ function BattlePassDetail({
   }, ch.progress, "/", ch.goal))))), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Woher die XP kommen"), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.standingCard
   }, xpRows.map(([label, value, hint], i) => /*#__PURE__*/React.createElement("div", {
     key: label,
@@ -1516,6 +1597,7 @@ function XpRules() {
     style: S.btnTextGhost,
     onClick: () => setOpen(o => !o)
   }, open ? "Regeln ausblenden" : "So funktioniert der Battle Pass"), open && /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: {
       ...S.standingCard,
       fontSize: 13,
@@ -1568,7 +1650,7 @@ function backdropStyle(reward) {
   if (!reward) return {};
   return {
     backgroundColor: reward.color,
-    backgroundImage: `linear-gradient(180deg, rgb(20 26 36 / 0.05), rgb(20 26 36 / 0.55) 55%, rgb(20 26 36 / 0.82)), ${reward.image}`
+    backgroundImage: `linear-gradient(180deg, rgb(20 26 36 / 0) 0%, rgb(20 26 36 / 0.25) 45%, rgb(20 26 36 / 0.6) 100%), ${reward.image}`
   };
 }
 function useBackdrop(setBackdrop, reward) {
@@ -1600,6 +1682,7 @@ function VictoryHero({
   const winners = gameWinners(game, players);
   const shared = winners.length > 1;
   return /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.victory
   }, /*#__PURE__*/React.createElement("div", {
     style: S.victoryLabel
@@ -1727,12 +1810,17 @@ function App() {
         }
         button::-moz-focus-inner { border: 0; }
         @keyframes doko-spin { to { transform: rotate(360deg); } }
+        main[data-backdrop] .doko-card {
+          box-shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 3px 8px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07);
+        }
+        main[data-backdrop] { text-shadow: 0 1px 3px rgb(0 0 0 / 0.45); }
         .doko-spin { animation: doko-spin linear infinite; }
         @media (prefers-reduced-motion: reduce) { .doko-spin { animation: none; } }
       `), /*#__PURE__*/React.createElement(Header, null), /*#__PURE__*/React.createElement(Nav, {
     tab: tab,
     setTab: setTab
   }), /*#__PURE__*/React.createElement("main", {
+    "data-backdrop": backdrop ? "true" : undefined,
     style: {
       ...S.main,
       ...backdropStyle(rewardById(backdrop))
@@ -2862,6 +2950,7 @@ function RoundList({
     setEditIndex(null);
   };
   return /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.standingCard
   }, /*#__PURE__*/React.createElement("div", {
     style: S.standingHead
@@ -3072,6 +3161,7 @@ function ActiveGame({
     key: p?.id || i,
     style: S.playerTag
   }, p ? p.name : "—"))), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.standingCard
   }, /*#__PURE__*/React.createElement("div", {
     style: S.standingHead
@@ -3178,6 +3268,7 @@ function GameSummary({
     game: game,
     players: data.players
   }), /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.summaryCard
   }, !hasRounds && /*#__PURE__*/React.createElement("div", {
     style: S.standingEmpty
@@ -3983,6 +4074,7 @@ function GameRecap({
   const sum = computeGameSummary(game);
   const soloTxt = sum.solos.length === 0 ? "keine Solos" : sum.solos.length === 1 ? "1 Solo" : `${sum.solos.length} Solos`;
   return /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: S.recapCard
   }, /*#__PURE__*/React.createElement("div", {
     style: S.standingHead
@@ -4132,6 +4224,9 @@ function PlayerStatDetail({
 }) {
   // Profilhintergrund liegt hinter der ganzen Seite
   useBackdrop(setBackdrop, equipped(player, "banner"));
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [player.id]);
   const pct = v => `${Math.round(v * 100)}%`;
   const num1 = v => (Math.round(v * 10) / 10).toFixed(1);
   const hasGames = stats.gamesPlayed > 0;
@@ -4259,6 +4354,7 @@ function PlacementBars({
   const counts = [1, 2, 3, 4].map(p => placements.filter(x => x === p).length);
   const max = Math.max(1, ...counts);
   return /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: {
       ...S.statCard,
       gridColumn: "1 / -1"
@@ -4297,6 +4393,7 @@ function StatCard({
   iconColor
 }) {
   return /*#__PURE__*/React.createElement("div", {
+    className: "doko-card",
     style: {
       ...S.statCard,
       ...(wide ? {

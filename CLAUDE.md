@@ -83,8 +83,12 @@ wertet nur aus.
   den Rundensieg; Spielsiege in Folge 2. ×1,5, ab 3. ×2 auf die Platzierung.
   12 Aufträge (`BP_CHALLENGES`) mit festen Bonus-XP. Level-Kosten
   150 + 20 × (Level − 1); Level 30 ist Maximum (bei 12.470 XP), danach je
-  1.000 XP ein Prestige-Stern. 31 Belohnungen (`BP_REWARDS`) in 5 Arten:
+  1.000 XP ein Prestige-Stern. 34 Belohnungen (`BP_REWARDS`) in 5 Arten:
   Profilhintergrund, Rahmen, Namenshintergrund, Titel, Emblem.
+  Profilhintergründe sind mehrlagige Verläufe (`glow` = weicher Lichtschein,
+  `grad` = Verlauf in oklch); Galaxien (Grün Lv 25, Blau Lv 27, Violett
+  Lv 30) über `galaxy()` mit Nebel, Staubschleiern und `starField()`
+  (kachelbare SVG-Sterne als data-URI, fester Startwert).
   Freigeschaltet = bestes Level aus IRGENDEINER Saison (`bestLevelEver`).
   Gespeichert wird nur die Ausrüstung: `players[].cosmetics = { banner,
   frame, plate, title, emblem }` (Item-IDs oder null). Sichtbar über
@@ -95,7 +99,12 @@ wertet nur aus.
   Spielers und Spielergebnis melden per `useBackdrop` (useLayoutEffect,
   damit beim Verlassen nichts nachblitzt) eine Item-ID an die App; die App
   legt sie über `backdropStyle` hinter das ganze `<main>` (nach unten
-  abgedunkelt für Lesbarkeit).
+  leicht abgedunkelt für Lesbarkeit) und setzt `data-backdrop` auf `<main>`.
+  Nur dann bekommen Kacheln mit der Klasse `doko-card` einen Schatten,
+  damit sie sich vom Hintergrund abheben (auf normalen Seiten bleibt es bei
+  „Tiefe über hellere Flächen"). Neue Kachel-Arten auf diesen Seiten
+  brauchen `className: "doko-card"`. Spieler-, Pass- und Ergebnisseite
+  beginnen beim Öffnen immer oben.
 - **Siegesbildschirm:** Oben im Spielergebnis zeigt `VictoryHero` den/die
   Sieger mit Avatar, Rahmen, Emblem, Namenshintergrund und Titel; die Seite
   bekommt den Profilhintergrund des (ersten) Siegers. Das Ergebnis beginnt
