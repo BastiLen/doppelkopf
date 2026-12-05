@@ -82,8 +82,21 @@ wertet nur aus.
   Runden-Siegesserie (spielübergreifend) ab 3 ×1,25, ab 5 ×1,5, ab 8 ×2 auf
   den Rundensieg; Spielsiege in Folge 2. ×1,5, ab 3. ×2 auf die Platzierung.
   12 Aufträge (`BP_CHALLENGES`) mit festen Bonus-XP. Level-Kosten
-  150 + 20 × (Level − 1); Level 30 ist Maximum (bei 12.470 XP), danach je
-  1.000 XP ein Prestige-Stern. 34 Belohnungen (`BP_REWARDS`) in 5 Arten:
+  150 + 12 × (Level − 1); Level 30 ist Maximum (bei 9.222 XP), danach je
+  1.000 XP ein Prestige-Stern.
+  **Aufhol-Bonus:** gerechnet wird immer die ganze Saison
+  (`makeBattlePassEngine` → `computeSeason`, Spiele chronologisch). Vor jedem
+  Spiel: Hat der Führende ≥ 3.000 Spiel-XP und liegt ein Teilnehmer unter
+  85 % davon, werden dessen Spiel-XP (nicht Aufträge) multipliziert, linear
+  bis ×1,75 (bei ≤ 45 %). Konstanten in `BP.CATCHUP`, Kurve in
+  `BP.LEVEL_BASE/LEVEL_STEP`. **Abgestimmt per Simulation** (Dez. 2026, echte
+  Mitspiel-Quoten: Moritz 93 %, Kleff 86 %, Basti/Tizian 64 %, Andre 57 %,
+  Claudio 29 %, Linnard 7 %; ~40 Spiele/Jahr, ~10 Runden/Spiel; echte
+  Runden-Gewinnquoten als Spielstärke): Andre erreicht Level 30 in ~90 % der
+  Jahre (vorher 2 %), die anderen Kernspieler in 99–100 %; Führende
+  erreichen es 2–3 Monate früher und sammeln Prestige-Sterne; Bonus greift
+  etwa ab Monat 4. Claudio/Linnard (selten dabei) sind bewusst kein Ziel.
+  Bei Regeländerungen die Simulation erneut laufen lassen. 34 Belohnungen (`BP_REWARDS`) in 5 Arten:
   Profilhintergrund, Rahmen, Namenshintergrund, Titel, Emblem.
   Profilhintergründe sind mehrlagige Verläufe (`glow` = weicher Lichtschein,
   `grad` = Verlauf in oklch); Galaxien (Grün Lv 25, Blau Lv 27, Violett

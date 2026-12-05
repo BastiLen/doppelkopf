@@ -584,39 +584,185 @@ const BP = {
   },
   // Platzierung am Spielende
   MAX_LEVEL: 30,
-  PRESTIGE_XP: 1000 // nach Level 30: je 1.000 XP ein Prestige-Stern
+  PRESTIGE_XP: 1000,
+  // nach Level 30: je 1.000 XP ein Prestige-Stern
+  // Level-Kosten: LEVEL_BASE + LEVEL_STEP × (Level − 1) -> Level 30 bei 9.222 XP.
+  // Abgestimmt per Simulation mit den echten Mitspiel-Quoten (Dez. 2026):
+  // auch wer nur gut jedes zweite Spiel dabei ist, schafft Level 30 im Jahr.
+  LEVEL_BASE: 150,
+  LEVEL_STEP: 12,
+  // Aufhol-Bonus auf alle Spiel-XP (nicht auf Aufträge): greift erst, wenn der
+  // Saison-Führende START_XP Spiel-XP hat. Unter FULL_RATIO seiner XP steigt der
+  // Multiplikator linear bis 1 + MAX (erreicht bei FULL_RATIO − RAMP).
+  CATCHUP: {
+    START_XP: 3000,
+    FULL_RATIO: 0.85,
+    RAMP: 0.4,
+    MAX: 0.75
+  }
 };
 
-// Runden-Siegesserie (spielübergreifend innerhalb der Saison) -> Multiplikator
-// auf die XP der gewonnenen Runde.
 const fmtMult = m => "×" + String(m).replace(".", ",");
-const roundStreakMultiplier = s => s >= 8 ? 2 : s >= 5 ? 1.5 : s >= 3 ? 1.25 : 1;
-// Spiele in Folge auf Platz 1 -> Multiplikator auf die Platzierungs-XP.
-const gameStreakMultiplier = s => s >= 3 ? 2 : s === 2 ? 1.5 : 1;
-// XP, um von `level` auf `level + 1` zu kommen: jede Stufe kostet 20 XP mehr.
-const xpForNextLevel = level => 150 + 20 * (level - 1);
-function levelFromXp(xp) {
-  let level = 1;
-  let rest = xp;
-  while (level < BP.MAX_LEVEL && rest >= xpForNextLevel(level)) {
-    rest -= xpForNextLevel(level);
-    level += 1;
+
+// Battle-Pass-Rechnung für eine ganze Saison (alle Spieler zusammen), weil der
+// Aufhol-Bonus vom Abstand zum jeweils Führenden abhängt. Alles wird aus den
+// Spielen abgeleitet: Spiele chronologisch, vor jedem Spiel wird der Abstand
+// jedes Teilnehmers zum Führenden bestimmt.
+function makeBattlePassEngine(cfg) {
+  const roundStreakMultiplier = s => (s >= 8 ? 2 : s >= 5 ? 1.5 : s >= 3 ? 1.25 : 1);
+  const gameStreakMultiplier = s => (s >= 3 ? 2 : s === 2 ? 1.5 : 1);
+  const xpForNextLevel = level => cfg.LEVEL_BASE + cfg.LEVEL_STEP * (level - 1);
+
+  // Aufhol-Bonus: erst, wenn der Führende START_XP Spiel-XP hat; ab weniger als
+  // FULL_RATIO seiner XP steigt der Bonus linear bis MAX (erreicht bei
+  // FULL_RATIO - RAMP). Wer aufholt, bekommt automatisch weniger Bonus.
+  function catchUpMultiplier(myXp, leaderXp) {
+    if (!cfg.CATCHUP || leaderXp < cfg.CATCHUP.START_XP) return 1;
+    const ratio = myXp / leaderXp;
+    const t = Math.min(1, Math.max(0, (cfg.CATCHUP.FULL_RATIO - ratio) / cfg.CATCHUP.RAMP));
+    return Math.round((1 + cfg.CATCHUP.MAX * t) * 100) / 100;
   }
-  if (level === BP.MAX_LEVEL) {
-    return {
-      level,
-      prestige: Math.floor(rest / BP.PRESTIGE_XP),
-      into: rest % BP.PRESTIGE_XP,
-      needed: BP.PRESTIGE_XP
-    };
+
+  function levelFromXp(xp) {
+    let level = 1;
+    let rest = xp;
+    while (level < cfg.MAX_LEVEL && rest >= xpForNextLevel(level)) {
+      rest -= xpForNextLevel(level);
+      level += 1;
+    }
+    if (level === cfg.MAX_LEVEL) {
+      return { level, prestige: Math.floor(rest / cfg.PRESTIGE_XP), into: rest % cfg.PRESTIGE_XP, needed: cfg.PRESTIGE_XP };
+    }
+    return { level, prestige: 0, into: rest, needed: xpForNextLevel(level) };
   }
-  return {
-    level,
-    prestige: 0,
-    into: rest,
-    needed: xpForNextLevel(level)
-  };
+
+  function computeSeason(games) {
+    const fin = games.filter(g => g.status === "finished").sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+    const st = {};
+    const get = id =>
+      st[id] ||
+      (st[id] = {
+        xp: { rounds: 0, roundWins: 0, solos: 0, games: 0, placements: 0, streakBonus: 0, catchUp: 0, challenges: 0 },
+        c: { gamesPlayed: 0, firstPlaces: 0, maxGameRun: 0, comebacks: 0, solosWon: 0, maxRoundRun: 0, partners: 0, longestGame: 0 },
+        partners: new Set(),
+        roundRun: 0,
+        gameRun: 0,
+        gameXp: 0 // Spiel-XP inkl. Aufhol-Bonus (Grundlage für den Abstand)
+      });
+    const leaderXp = () => Object.values(st).reduce((m, s) => Math.max(m, s.gameXp), 0);
+
+    fin.forEach(game => {
+      const leader = leaderXp();
+      const places = gamePlacements(game);
+      const n = game.rounds.length;
+      // Zwischenstand zur Halbzeit (Comeback-Auftrag)
+      const cum = {};
+      game.playerIds.forEach(id => (cum[id] = 0));
+      let half = null;
+      game.rounds.forEach((r, i) => {
+        game.playerIds.forEach(id => (cum[id] += Number(r.scores?.[id]) || 0));
+        if (n >= 4 && i === Math.floor(n / 2) - 1) half = { ...cum };
+      });
+      game.playerIds.forEach(pid => {
+        const s = get(pid);
+        const mult = catchUpMultiplier(s.gameXp, leader);
+        const g = { rounds: 0, roundWins: 0, solos: 0, games: 0, placements: 0, streakBonus: 0 };
+        game.rounds.forEach(r => {
+          const info = analyzeRound(r, game.playerIds);
+          const won = info.winners.includes(pid);
+          const isMySolo = info.isSolo && info.soloPlayerId === pid;
+          g.rounds += cfg.ROUND_PLAYED;
+          if (won) {
+            s.roundRun += 1;
+            s.c.maxRoundRun = Math.max(s.c.maxRoundRun, s.roundRun);
+            const base = cfg.ROUND_WON + (isMySolo ? cfg.SOLO_WON : 0);
+            g.roundWins += cfg.ROUND_WON;
+            if (isMySolo) {
+              g.solos += cfg.SOLO_WON;
+              s.c.solosWon += 1;
+            }
+            g.streakBonus += Math.round(base * roundStreakMultiplier(s.roundRun)) - base;
+            if (info.winners.length === 2) s.partners.add(info.winners.find(id => id !== pid));
+          } else {
+            s.roundRun = 0;
+            if (isMySolo) g.solos += cfg.SOLO_LOST;
+          }
+        });
+        const place = places[pid];
+        s.gameRun = place === 1 ? s.gameRun + 1 : 0;
+        const pBase = cfg.PLACE[place] || 0;
+        g.games += cfg.GAME_PLAYED;
+        g.placements += pBase;
+        g.streakBonus += place === 1 ? Math.round(pBase * gameStreakMultiplier(s.gameRun)) - pBase : 0;
+        const gameTotal = Object.values(g).reduce((a, b) => a + b, 0);
+        const extra = Math.round(gameTotal * (mult - 1));
+        Object.keys(g).forEach(k => (s.xp[k] += g[k]));
+        s.xp.catchUp += extra;
+        s.gameXp += gameTotal + extra;
+        s.c.gamesPlayed += 1;
+        if (place === 1) s.c.firstPlaces += 1;
+        if (place === 1 && half) {
+          const values = game.playerIds.map(id => half[id]);
+          const min = Math.min(...values);
+          if (half[pid] === min && Math.max(...values) > min) s.c.comebacks += 1;
+        }
+        s.c.maxGameRun = Math.max(s.c.maxGameRun, s.gameRun);
+        s.c.longestGame = Math.max(s.c.longestGame, n);
+      });
+    });
+
+    const leader = leaderXp();
+    const out = {};
+    Object.keys(st).forEach(pid => {
+      const s = st[pid];
+      s.c.partners = s.partners.size;
+      const challenges = cfg.CHALLENGES.map(ch => {
+        const value = ch.value(s.c);
+        const done = value >= ch.goal;
+        return { ...ch, progress: Math.min(value, ch.goal), done };
+      });
+      const xp = { ...s.xp, challenges: challenges.filter(ch => ch.done).reduce((a, ch) => a + ch.xp, 0) };
+      const total = Object.values(xp).reduce((a, b) => a + b, 0);
+      out[pid] = {
+        xp,
+        total,
+        ...levelFromXp(total),
+        challenges,
+        gamesPlayed: s.c.gamesPlayed,
+        roundRun: s.roundRun,
+        gameRun: s.gameRun,
+        roundMultiplier: roundStreakMultiplier(s.roundRun + 1),
+        gameMultiplier: gameStreakMultiplier(s.gameRun + 1),
+        catchUpMultiplier: catchUpMultiplier(s.gameXp, leader)
+      };
+    });
+    return out;
+  }
+
+  const empty = () => ({
+    xp: { rounds: 0, roundWins: 0, solos: 0, games: 0, placements: 0, streakBonus: 0, catchUp: 0, challenges: 0 },
+    total: 0,
+    ...levelFromXp(0),
+    challenges: cfg.CHALLENGES.map(ch => ({ ...ch, progress: 0, done: false })),
+    gamesPlayed: 0,
+    roundRun: 0,
+    gameRun: 0,
+    roundMultiplier: 1,
+    gameMultiplier: 1,
+    catchUpMultiplier: 1
+  });
+
+  return { computeSeason, levelFromXp, xpForNextLevel, catchUpMultiplier, roundStreakMultiplier, gameStreakMultiplier, empty };
 }
+
+// Engine erst bei Bedarf bauen (BP_CHALLENGES steht weiter unten)
+let bpEngineCache = null;
+const bpEngine = () => bpEngineCache || (bpEngineCache = makeBattlePassEngine({
+  ...BP,
+  CHALLENGES: BP_CHALLENGES
+}));
+const xpForNextLevel = level => BP.LEVEL_BASE + BP.LEVEL_STEP * (level - 1);
+const levelFromXp = xp => bpEngine().levelFromXp(xp);
 
 // Aufträge: einmal pro Saison, feste Bonus-XP (ohne Multiplikator).
 const BP_CHALLENGES = [{
@@ -705,101 +851,17 @@ const BP_CHALLENGES = [{
   value: c => c.longestGame
 }];
 
-// Battle Pass eines Spielers in einer Saison (games = Spiele dieser Saison)
+// Battle Pass eines Spielers in einer Saison (games = Spiele dieser Saison).
+// Gerechnet wird immer die ganze Saison (wegen Aufhol-Bonus); das Ergebnis wird
+// pro Spiele-Liste zwischengespeichert, damit die Übersicht nicht 10× rechnet.
+const bpSeasonCache = new WeakMap();
 function computeBattlePass(playerId, games) {
-  const mine = games.filter(g => g.status === "finished" && g.playerIds.includes(playerId)).sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
-  const xp = {
-    rounds: 0,
-    roundWins: 0,
-    solos: 0,
-    games: 0,
-    placements: 0,
-    streakBonus: 0,
-    challenges: 0
-  };
-  const c = {
-    gamesPlayed: 0,
-    firstPlaces: 0,
-    maxGameRun: 0,
-    comebacks: 0,
-    solosWon: 0,
-    maxRoundRun: 0,
-    partners: 0,
-    longestGame: 0
-  };
-  const partners = new Set();
-  let roundRun = 0; // laufende Runden-Siegesserie (über Spielgrenzen hinweg)
-  let gameRun = 0; // laufende Serie von Spielsiegen
-
-  mine.forEach(game => {
-    const n = game.rounds.length;
-    const cum = {};
-    game.playerIds.forEach(id => cum[id] = 0);
-    let lastAtHalf = false;
-    game.rounds.forEach((r, i) => {
-      const info = analyzeRound(r, game.playerIds);
-      const won = info.winners.includes(playerId);
-      const isMySolo = info.isSolo && info.soloPlayerId === playerId;
-      xp.rounds += BP.ROUND_PLAYED;
-      if (won) {
-        roundRun += 1;
-        c.maxRoundRun = Math.max(c.maxRoundRun, roundRun);
-        const base = BP.ROUND_WON + (isMySolo ? BP.SOLO_WON : 0);
-        xp.roundWins += BP.ROUND_WON;
-        if (isMySolo) {
-          xp.solos += BP.SOLO_WON;
-          c.solosWon += 1;
-        }
-        xp.streakBonus += Math.round(base * roundStreakMultiplier(roundRun)) - base;
-        if (info.winners.length === 2) partners.add(info.winners.find(id => id !== playerId));
-      } else {
-        roundRun = 0;
-        if (isMySolo) xp.solos += BP.SOLO_LOST;
-      }
-      // Zwischenstand zur Halbzeit (für den Comeback-Auftrag)
-      game.playerIds.forEach(id => cum[id] += Number(r.scores?.[id]) || 0);
-      if (n >= 4 && i === Math.floor(n / 2) - 1) {
-        const values = game.playerIds.map(id => cum[id]);
-        const min = Math.min(...values);
-        lastAtHalf = cum[playerId] === min && Math.max(...values) > min;
-      }
-    });
-    const place = gamePlacements(game)[playerId];
-    gameRun = place === 1 ? gameRun + 1 : 0;
-    const pBase = BP.PLACE[place] || 0;
-    xp.games += BP.GAME_PLAYED;
-    xp.placements += pBase;
-    xp.streakBonus += place === 1 ? Math.round(pBase * gameStreakMultiplier(gameRun)) - pBase : 0;
-    c.gamesPlayed += 1;
-    if (place === 1) c.firstPlaces += 1;
-    if (place === 1 && lastAtHalf) c.comebacks += 1;
-    c.maxGameRun = Math.max(c.maxGameRun, gameRun);
-    c.longestGame = Math.max(c.longestGame, n);
-  });
-  c.partners = partners.size;
-  const challenges = BP_CHALLENGES.map(ch => {
-    const value = ch.value(c);
-    const done = value >= ch.goal;
-    if (done) xp.challenges += ch.xp;
-    return {
-      ...ch,
-      progress: Math.min(value, ch.goal),
-      done
-    };
-  });
-  const total = Object.values(xp).reduce((a, b) => a + b, 0);
-  return {
-    xp,
-    total,
-    ...levelFromXp(total),
-    challenges,
-    gamesPlayed: c.gamesPlayed,
-    roundRun,
-    gameRun,
-    roundMultiplier: roundStreakMultiplier(roundRun + 1),
-    // gilt für den nächsten Rundensieg
-    gameMultiplier: gameStreakMultiplier(gameRun + 1) // gilt für den nächsten Spielsieg
-  };
+  let res = bpSeasonCache.get(games);
+  if (!res) {
+    res = bpEngine().computeSeason(games);
+    bpSeasonCache.set(games, res);
+  }
+  return res[playerId] || bpEngine().empty();
 }
 
 // Höchstes Level, das ein Spieler in irgendeiner Saison erreicht hat
@@ -1234,7 +1296,7 @@ function BattlePassView({
     bp
   }, i) => {
     const title = equipped(player, "title");
-    const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
+    const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1 || bp.catchUpMultiplier > 1;
     return /*#__PURE__*/React.createElement("div", {
       key: player.id,
       role: "button",
@@ -1273,7 +1335,13 @@ function BattlePassView({
       }
     })), /*#__PURE__*/React.createElement("div", {
       style: S.bpRowMeta
-    }, bp.total.toLocaleString("de-DE"), " XP · ", bp.gamesPlayed, " ", bp.gamesPlayed === 1 ? "Spiel" : "Spiele")), /*#__PURE__*/React.createElement(LevelBadge, {
+    }, bp.total.toLocaleString("de-DE"), " XP · ", bp.gamesPlayed, " ", bp.gamesPlayed === 1 ? "Spiel" : "Spiele", bp.catchUpMultiplier > 1 && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: C.accent,
+        fontWeight: 700,
+        whiteSpace: "nowrap"
+      }
+    }, " · Aufhol-Bonus ", fmtMult(bp.catchUpMultiplier)))), /*#__PURE__*/React.createElement(LevelBadge, {
       bp: bp,
       highlight: i === 0 && bp.total > 0
     }), /*#__PURE__*/React.createElement("span", {
@@ -1315,7 +1383,7 @@ function BattlePassDetail({
     window.scrollTo(0, 0);
   }, [player.id]);
   const best = bestLevelEver(player.id, data);
-  const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
+  const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1 || bp.catchUpMultiplier > 1;
   const title = equipped(player, "title");
   const banner = equipped(player, "banner");
   const trackRef = useRef(null);
@@ -1340,7 +1408,7 @@ function BattlePassDetail({
       }
     } : p)
   }));
-  const xpRows = [["Runden gespielt", bp.xp.rounds, `${BP.ROUND_PLAYED} je Runde`], ["Runden gewonnen", bp.xp.roundWins, `${BP.ROUND_WON} je Sieg`], ["Solos", bp.xp.solos, `+${BP.SOLO_WON} gewonnen, +${BP.SOLO_LOST} Mut-Bonus`], ["Spiele abgeschlossen", bp.xp.games, `${BP.GAME_PLAYED} je Spiel`], ["Platzierungen", bp.xp.placements, "1. 100 · 2. 60 · 3. 30 · 4. 10"], ["Serien-Bonus", bp.xp.streakBonus, "durch Multiplikatoren"], ["Aufträge", bp.xp.challenges, `${bp.challenges.filter(c => c.done).length} von ${bp.challenges.length} erledigt`]];
+  const xpRows = [["Runden gespielt", bp.xp.rounds, `${BP.ROUND_PLAYED} je Runde`], ["Runden gewonnen", bp.xp.roundWins, `${BP.ROUND_WON} je Sieg`], ["Solos", bp.xp.solos, `+${BP.SOLO_WON} gewonnen, +${BP.SOLO_LOST} Mut-Bonus`], ["Spiele abgeschlossen", bp.xp.games, `${BP.GAME_PLAYED} je Spiel`], ["Platzierungen", bp.xp.placements, "1. 100 · 2. 60 · 3. 30 · 4. 10"], ["Serien-Bonus", bp.xp.streakBonus, "durch Multiplikatoren"], ["Aufhol-Bonus", bp.xp.catchUp, "für Spieler, die zurückliegen"], ["Aufträge", bp.xp.challenges, `${bp.challenges.filter(c => c.done).length} von ${bp.challenges.length} erledigt`]];
   return /*#__PURE__*/React.createElement("section", null, /*#__PURE__*/React.createElement("button", {
     style: S.backBtn,
     onClick: onBack
@@ -1430,7 +1498,17 @@ function BattlePassDetail({
     style: S.bpBonusHint
   }, " ", "· ", bp.gameRun, " ", bp.gameRun === 1 ? "Spiel" : "Spiele", " in Folge auf Platz 1")) : /*#__PURE__*/React.createElement(React.Fragment, null, "Spiel-Serie: noch keine", /*#__PURE__*/React.createElement("span", {
     style: S.bpBonusHint
-  }, " · wer 2 Spiele in Folge gewinnt, bekommt ×1,5 auf die Platzierung"))))), /*#__PURE__*/React.createElement("div", {
+  }, " · wer 2 Spiele in Folge gewinnt, bekommt ×1,5 auf die Platzierung"))), /*#__PURE__*/React.createElement("div", {
+    style: S.bpBonusLine
+  }, bp.catchUpMultiplier > 1 ? /*#__PURE__*/React.createElement(React.Fragment, null, "Aufhol-Bonus: n\xE4chstes Spiel z\xE4hlt ", /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.accent
+    }
+  }, fmtMult(bp.catchUpMultiplier)), /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, " \xB7 du liegst hinter dem F\xFChrenden der Saison")) : /*#__PURE__*/React.createElement(React.Fragment, null, "Aufhol-Bonus: keiner", /*#__PURE__*/React.createElement("span", {
+    style: S.bpBonusHint
+  }, ` \xB7 greift, sobald der F\xFChrende ${BP.CATCHUP.START_XP.toLocaleString("de-DE")} XP hat und du unter ${Math.round(BP.CATCHUP.FULL_RATIO * 100)} % davon liegst`))))), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Belohnungen"), /*#__PURE__*/React.createElement("div", {
     ref: trackRef,
@@ -1628,7 +1706,15 @@ function XpRules() {
     style: {
       color: C.text
     }
-  }, "Level:"), " Level 1 → 2 kostet 150 XP, jedes weitere 20 XP mehr. Nach Level", " ", BP.MAX_LEVEL, " gibt es je ", BP.PRESTIGE_XP.toLocaleString("de-DE"), " XP einen Prestige-Stern."), /*#__PURE__*/React.createElement("p", {
+  }, "Level:"), " Level 1 → 2 kostet ", BP.LEVEL_BASE, " XP, jedes weitere ", BP.LEVEL_STEP, " XP mehr. Nach Level", " ", BP.MAX_LEVEL, " gibt es je ", BP.PRESTIGE_XP.toLocaleString("de-DE"), " XP einen Prestige-Stern."), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: "0 0 8px"
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, "Aufhol-Bonus:"), " Sobald der F\xFChrende der Saison ", BP.CATCHUP.START_XP.toLocaleString("de-DE"), " XP hat, bekommt jeder, der unter ", Math.round(BP.CATCHUP.FULL_RATIO * 100), " % davon liegt, mehr XP pro Spiel \u2013 je gr\xF6\xDFer der Abstand, desto mehr, bis \xD7", String(1 + BP.CATCHUP.MAX).replace(".", ","), ". Wer aufholt, bekommt automatisch weniger; Auftr\xE4ge z\xE4hlen ohne Bonus."), /*#__PURE__*/React.createElement("p", {
     style: {
       margin: 0
     }
