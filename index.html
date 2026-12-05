@@ -1025,15 +1025,6 @@ const bgStyle = r => r ? {
   backgroundColor: r.color,
   backgroundImage: r.image
 } : {};
-// Profilhintergrund als Karte hinter dem Kopf der Spieler-Statistik
-const bannerCard = player => {
-  const b = equipped(player, "banner");
-  return b ? {
-    ...bgStyle(b),
-    padding: 14,
-    borderRadius: 16
-  } : {};
-};
 
 // ---------- Darstellung der Kosmetik ----------
 function PlayerAvatar({
@@ -1130,7 +1121,8 @@ function RewardSwatch({
 function BattlePassView({
   data,
   season,
-  update
+  update,
+  setBackdrop
 }) {
   const [selectedId, setSelectedId] = useState(null);
   const seasonGames = filterSeason(data, season).games;
@@ -1146,6 +1138,7 @@ function BattlePassView({
       bp: selected.bp,
       season: season,
       update: update,
+      setBackdrop: setBackdrop,
       onBack: () => setSelectedId(null)
     });
   }
@@ -1242,8 +1235,10 @@ function BattlePassDetail({
   bp,
   season,
   update,
+  setBackdrop,
   onBack
 }) {
+  useBackdrop(setBackdrop, equipped(player, "banner"));
   const best = bestLevelEver(player.id, data);
   const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1;
   const title = equipped(player, "title");
@@ -1281,7 +1276,7 @@ function BattlePassDetail({
   }), "Zurück"), /*#__PURE__*/React.createElement("div", {
     style: {
       ...S.bpHero,
-      ...(banner ? bgStyle(banner) : {})
+      ...(banner ? S.bpHeroOnBackdrop : {})
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: S.bpHeroTop
@@ -1563,6 +1558,80 @@ function XpRules() {
 }
 
 // ============================================================
+// ============================================================
+// Profilhintergrund als Hintergrund der ganzen Seite (Spieler-Statistik,
+// Pass-Seite, Siegesbildschirm). Die Seite meldet ihren Hintergrund über
+// useBackdrop an die App, die ihn hinter den gesamten Inhalt legt.
+// Nach unten abgedunkelt, damit Beschriftungen auf jeder Farbe lesbar bleiben.
+// ============================================================
+function backdropStyle(reward) {
+  if (!reward) return {};
+  return {
+    backgroundColor: reward.color,
+    backgroundImage: `linear-gradient(180deg, rgb(20 26 36 / 0.05), rgb(20 26 36 / 0.55) 55%, rgb(20 26 36 / 0.82)), ${reward.image}`
+  };
+}
+function useBackdrop(setBackdrop, reward) {
+  const id = reward ? reward.id : null;
+  // useLayoutEffect: beim Verlassen der Seite verschwindet der Hintergrund
+  // sofort, ohne kurz nachzublitzen
+  useLayoutEffect(() => {
+    if (!setBackdrop) return undefined;
+    setBackdrop(id);
+    return () => setBackdrop(null);
+  }, [id]);
+}
+
+// Sieger eines Spiels (bei Gleichstand mehrere)
+function gameWinners(game, players) {
+  const sum = computeGameSummary(game);
+  return sum.ranked.filter(id => sum.places[id] === 1).map(id => players.find(p => p.id === id) || {
+    id,
+    name: "—"
+  });
+}
+
+// Siegesbildschirm oben im Spielergebnis, gestaltet mit der Ausrüstung des Siegers
+function VictoryHero({
+  game,
+  players
+}) {
+  const sum = computeGameSummary(game);
+  const winners = gameWinners(game, players);
+  const shared = winners.length > 1;
+  return /*#__PURE__*/React.createElement("div", {
+    style: S.victory
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.victoryLabel
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "trophy",
+    size: 16,
+    stroke: 2.3
+  }), shared ? "Geteilter Sieg" : "Sieg"), /*#__PURE__*/React.createElement("div", {
+    style: S.victoryPlayers
+  }, winners.map(p => {
+    const title = equipped(p, "title");
+    return /*#__PURE__*/React.createElement("div", {
+      key: p.id,
+      style: S.victoryPlayer
+    }, /*#__PURE__*/React.createElement(PlayerAvatar, {
+      player: p,
+      size: shared ? 64 : 88
+    }), /*#__PURE__*/React.createElement(PlayerName, {
+      player: p,
+      style: {
+        fontSize: shared ? 17 : 22,
+        fontWeight: 800
+      }
+    }), title && /*#__PURE__*/React.createElement("div", {
+      style: S.victoryTitle
+    }, title.name));
+  })), /*#__PURE__*/React.createElement("div", {
+    style: S.victoryPts
+  }, sum.totals[winners[0].id], " Punkte · ", game.rounds.length, " ", game.rounds.length === 1 ? "Runde" : "Runden"));
+}
+
+// ============================================================
 function App() {
   const [data, setData] = useState(emptyData);
   const [loaded, setLoaded] = useState(false);
@@ -1573,6 +1642,8 @@ function App() {
   const [syncStatus, setSyncStatus] = useState("lade");
   // Gewählte Saison für Statistik/Ranglisten/Duelle (Jahr oder "all")
   const [season, setSeason] = useState(currentSeason);
+  // Profilhintergrund der gerade angezeigten Spieler-/Siegesseite (Item-ID)
+  const [backdrop, setBackdrop] = useState(null);
   const seasonData = useMemo(() => filterSeason(data, season), [data, season]);
   // Der Battle Pass gilt immer für eine einzelne Saison
   const passSeason = season === "all" ? currentSeason() : season;
@@ -1662,18 +1733,23 @@ function App() {
     tab: tab,
     setTab: setTab
   }), /*#__PURE__*/React.createElement("main", {
-    style: S.main
+    style: {
+      ...S.main,
+      ...backdropStyle(rewardById(backdrop))
+    }
   }, tab === "spiel" && /*#__PURE__*/React.createElement(GameManager, {
     data: data,
     update: update,
-    confirm: confirm
+    confirm: confirm,
+    setBackdrop: setBackdrop
   }), ["statistiken", "ranglisten", "duelle"].includes(tab) && /*#__PURE__*/React.createElement(SeasonBar, {
     data: data,
     season: season,
     setSeason: setSeason
   }), tab === "statistiken" && /*#__PURE__*/React.createElement(StatsView, {
     key: season,
-    data: seasonData
+    data: seasonData,
+    setBackdrop: setBackdrop
   }), tab === "ranglisten" && /*#__PURE__*/React.createElement(RankingsView, {
     key: season,
     data: seasonData
@@ -1689,7 +1765,8 @@ function App() {
     key: passSeason,
     data: data,
     season: passSeason,
-    update: update
+    update: update,
+    setBackdrop: setBackdrop
   })), tab === "spieler" && /*#__PURE__*/React.createElement(PlayerManager, {
     data: data,
     update: update,
@@ -2525,7 +2602,8 @@ async function shareText(text) {
 function GameManager({
   data,
   update,
-  confirm
+  confirm,
+  setBackdrop
 }) {
   // ID des Spiels, dessen Zusammenfassung gerade angezeigt wird
   const [summaryId, setSummaryId] = useState(null);
@@ -2546,6 +2624,7 @@ function GameManager({
       game: summaryGame,
       update: update,
       confirm: confirm,
+      setBackdrop: setBackdrop,
       onBack: () => setSummaryId(null)
     });
   }
@@ -2826,7 +2905,7 @@ function RoundList({
       marginTop: 4
     },
     onClick: () => setShowAll(v => !v)
-  }, showAll ? "Weniger anzeigen" : `Alle ${game.rounds.length} Runden anzeigen`), editIndex !== null && game.rounds[editIndex] && /*#__PURE__*/React.createElement(RoundEditDialog, {
+  }, showAll ? "Weniger anzeigen" : game.rounds.length === 1 ? "1 Runde anzeigen" : `Alle ${game.rounds.length} Runden anzeigen`), editIndex !== null && game.rounds[editIndex] && /*#__PURE__*/React.createElement(RoundEditDialog, {
     key: editIndex,
     number: editIndex + 1,
     round: game.rounds[editIndex],
@@ -3051,12 +3130,23 @@ function GameSummary({
   game,
   update,
   confirm,
+  setBackdrop,
   onBack
 }) {
   const nameOf = id => data.players.find(p => p.id === id)?.name || "—";
+  const playerOf = id => data.players.find(p => p.id === id) || {
+    id,
+    name: "—"
+  };
   const [shareMsg, setShareMsg] = useState("");
   const sum = computeGameSummary(game);
   const hasRounds = game.rounds.length > 0;
+  // Siegesbildschirm: Hintergrund des (ersten) Siegers hinter der ganzen Seite
+  useBackdrop(setBackdrop, hasRounds ? equipped(gameWinners(game, data.players)[0], "banner") : null);
+  // Ergebnis immer von oben zeigen (sonst bleibt die Scroll-Position des laufenden Spiels)
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [game.id]);
   const soloWins = sum.solos.filter(s => s.won).length;
   const best = sum.bestRound;
   const onShare = async () => {
@@ -3084,7 +3174,10 @@ function GameSummary({
       ...S.pill,
       ...S.pillOk
     }
-  }, formatDate(game.finishedAt, true))), /*#__PURE__*/React.createElement("div", {
+  }, formatDate(game.finishedAt, true))), hasRounds && /*#__PURE__*/React.createElement(VictoryHero, {
+    game: game,
+    players: data.players
+  }), /*#__PURE__*/React.createElement("div", {
     style: S.summaryCard
   }, !hasRounds && /*#__PURE__*/React.createElement("div", {
     style: S.standingEmpty
@@ -3100,7 +3193,9 @@ function GameSummary({
       style: S.summaryMedal
     }, MEDALS[place] || `${place}.`), /*#__PURE__*/React.createElement("span", {
       style: S.summaryName
-    }, nameOf(id)), /*#__PURE__*/React.createElement("span", {
+    }, /*#__PURE__*/React.createElement(PlayerName, {
+      player: playerOf(id)
+    })), /*#__PURE__*/React.createElement("span", {
       style: S.summaryPts
     }, sum.totals[id]));
   })), hasRounds && /*#__PURE__*/React.createElement("div", {
@@ -3926,7 +4021,8 @@ function GameRecap({
 // Statistiken pro Spieler (Phase 3)
 // ============================================================
 function StatsView({
-  data
+  data,
+  setBackdrop
 }) {
   const [selectedId, setSelectedId] = useState(null);
   const finishedGames = data.games.filter(g => g.status === "finished");
@@ -3955,6 +4051,7 @@ function StatsView({
     return /*#__PURE__*/React.createElement(PlayerStatDetail, {
       player: selected.player,
       stats: selected.stats,
+      setBackdrop: setBackdrop,
       onBack: () => setSelectedId(null)
     });
   }
@@ -4030,8 +4127,11 @@ function describeStreakWhen(when) {
 function PlayerStatDetail({
   player,
   stats,
+  setBackdrop,
   onBack
 }) {
+  // Profilhintergrund liegt hinter der ganzen Seite
+  useBackdrop(setBackdrop, equipped(player, "banner"));
   const pct = v => `${Math.round(v * 100)}%`;
   const num1 = v => (Math.round(v * 10) / 10).toFixed(1);
   const hasGames = stats.gamesPlayed > 0;
@@ -4048,10 +4148,7 @@ function PlayerStatDetail({
     size: 18,
     stroke: 2.4
   }), "Zur\xFCck"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      ...S.statHeader,
-      ...bannerCard(player)
-    }
+    style: S.statHeader
   }, /*#__PURE__*/React.createElement(PlayerAvatar, {
     player: player
   }), /*#__PURE__*/React.createElement("div", {
@@ -5021,6 +5118,59 @@ const S = {
     color: C.textDim,
     marginTop: 8,
     lineHeight: 1.5
+  },
+  // ---- Siegesbildschirm ----
+  victory: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 12,
+    padding: "20px 16px 18px",
+    marginBottom: 16,
+    background: "rgb(20 26 36 / 0.35)",
+    border: `1px solid ${C.line}`,
+    borderRadius: 16,
+    textAlign: "center"
+  },
+  victoryLabel: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: 1.5,
+    textTransform: "uppercase",
+    color: C.accent
+  },
+  victoryPlayers: {
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: "14px 22px"
+  },
+  victoryPlayer: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+    maxWidth: "100%"
+  },
+  victoryTitle: {
+    fontSize: 13,
+    fontWeight: 700,
+    color: C.accent,
+    marginTop: -2
+  },
+  victoryPts: {
+    fontSize: 13,
+    color: C.text,
+    opacity: 0.85,
+    fontVariantNumeric: "tabular-nums"
+  },
+  // Pass-Kopfkarte, wenn der Profilhintergrund schon hinter der Seite liegt
+  bpHeroOnBackdrop: {
+    background: "rgb(20 26 36 / 0.35)"
   },
   // ---- Battle Pass ----
   namePlate: {

@@ -91,6 +91,15 @@ wertet nur aus.
   `PlayerAvatar` / `PlayerName` in Pass, Statistik (Liste + Detail) und
   Rangliste. Animierte Rahmen nutzen die Klasse `doko-spin` (respektiert
   „Bewegung reduzieren").
+- **Profilhintergrund ganzseitig:** Spieler-Statistik, Pass-Seite eines
+  Spielers und Spielergebnis melden per `useBackdrop` (useLayoutEffect,
+  damit beim Verlassen nichts nachblitzt) eine Item-ID an die App; die App
+  legt sie über `backdropStyle` hinter das ganze `<main>` (nach unten
+  abgedunkelt für Lesbarkeit).
+- **Siegesbildschirm:** Oben im Spielergebnis zeigt `VictoryHero` den/die
+  Sieger mit Avatar, Rahmen, Emblem, Namenshintergrund und Titel; die Seite
+  bekommt den Profilhintergrund des (ersten) Siegers. Das Ergebnis beginnt
+  immer oben (scrollTo beim Öffnen).
 - Ranglisten: gleicher angezeigter Wert => geteilter Rang (1, 2, 2, 4)
 - **Gewichtete Kennzahlen (Bayes-Durchschnitt):** Damit wenige Spiele nicht
   gleich viel zählen wie viele, startet jeder rechnerisch mit
