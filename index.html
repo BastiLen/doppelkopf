@@ -1167,7 +1167,10 @@ function PlayerAvatar({
 }) {
   const frame = equipped(player, "frame");
   const emblem = equipped(player, "emblem");
-  const ring = frame ? Math.max(3, Math.round(size / 16)) : 0;
+  // Rahmenbreite + dunkler Spalt zum Profilbild. Der Spalt liegt INNERHALB
+  // des Rahmens (inset = ring + gap), damit er den Rahmen nicht überdeckt.
+  const ring = frame ? Math.max(4, Math.round(size / 12)) : 0;
+  const gap = frame ? 2 : 0;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       position: "relative",
@@ -1188,12 +1191,12 @@ function PlayerAvatar({
     style: {
       ...S.statAvatar,
       position: "absolute",
-      inset: ring,
+      inset: ring + gap,
       width: "auto",
       height: "auto",
-      fontSize: Math.round((size - 2 * ring) * (emblem && emblem.symbol.length > 1 ? 0.5 : 0.46)),
+      fontSize: Math.round((size - 2 * (ring + gap)) * (emblem && emblem.symbol.length > 1 ? 0.5 : 0.46)),
       color: emblem?.red ? "#b3261e" : "#1a1a1a",
-      boxShadow: frame ? `0 0 0 2px ${C.bg}` : undefined
+      boxShadow: frame ? `0 0 0 ${gap}px ${C.bg}` : undefined
     }
   }, emblem ? emblem.symbol : player.name.charAt(0).toUpperCase()));
 }

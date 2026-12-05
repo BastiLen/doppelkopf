@@ -104,9 +104,12 @@ wertet nur aus.
   (kachelbare SVG-Sterne als data-URI, fester Startwert).
   Freigeschaltet = bestes Level aus IRGENDEINER Saison (`bestLevelEver`).
   Gespeichert wird nur die Ausrüstung: `players[].cosmetics = { banner,
-  frame, plate, title, emblem }` (Item-IDs oder null). Sichtbar über
-  `PlayerAvatar` / `PlayerName` in Pass, Statistik (Liste + Detail) und
-  Rangliste. Animierte Rahmen nutzen die Klasse `doko-spin` (respektiert
+  frame, plate, title, emblem }` (Item-IDs oder null). Rahmen + Emblem
+  (`PlayerAvatar`) sind sichtbar in Pass-Übersicht, Pass-Seite,
+  Spieler-Statistik (Kopf), Siegesbildschirm und Vorschau;
+  Namenshintergrund (`PlayerName`) zusätzlich in Statistik-Liste, Rangliste
+  und Spielergebnis. Avatar-Rahmen: Breite max(4, size/12) plus 2 px Spalt
+  INNERHALB des Rahmens (sonst überdeckt der Spalt den Rahmen). Animierte Rahmen nutzen die Klasse `doko-spin` (respektiert
   „Bewegung reduzieren").
 - **Belohnungs-Vorschau:** Jede Kachel der Belohnungsleiste lässt sich
   antippen (`RewardPreview`), auch gesperrte als Teaser: der Spieler mit
