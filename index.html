@@ -877,40 +877,15 @@ function bestLevelEver(playerId, data) {
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 // Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
+// Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
+// Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join(", ")})`;
 // Weicher Lichtschein (elliptisch, läuft nach außen aus)
 const glow = (w, h, x, y, color) => `radial-gradient(ellipse ${w}% ${h}% at ${x}% ${y}%, ${color}, transparent 70%)`;
 
-// Sternenfeld als kachelbare SVG-Grafik (400 × 600 px), mit festem Startwert,
-// damit es auf allen Geräten gleich aussieht. tints = Farben einzelner Sterne.
-function starField(seed, count, tints) {
-  let s = seed;
-  const rnd = () => ((s = s * 16807 % 2147483647) - 1) / 2147483646;
-  let dots = "";
-  for (let i = 0; i < count; i++) {
-    const x = (rnd() * 400).toFixed(1);
-    const y = (rnd() * 600).toFixed(1);
-    // Viele feine Sterne, wenige helle mit kleinem Lichthof
-    const big = rnd() < 0.05;
-    const r = big ? 1.0 + rnd() * 0.6 : 0.3 + rnd() * 0.55;
-    const color = rnd() < 0.3 ? tints[Math.floor(rnd() * tints.length)] : "#ffffff";
-    const op = (big ? 0.9 + rnd() * 0.1 : 0.3 + rnd() * 0.65).toFixed(2);
-    if (big) dots += `<circle cx="${x}" cy="${y}" r="${(r * 2).toFixed(1)}" fill="${color}" opacity="0.22"/>`;
-    dots += `<circle cx="${x}" cy="${y}" r="${r.toFixed(2)}" fill="${color}" opacity="${op}"/>`;
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600">${dots}</svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-}
-
-// Galaxie: Sterne oben, darunter dunkle Staubschleier, Nebelwolken, Grundverlauf
-function galaxy(seed, {
-  base,
-  nebula,
-  dust,
-  tints
-}) {
-  return [starField(seed, 340, tints), glow(45, 16, 30, 30, dust), glow(40, 14, 72, 58, dust), glow(35, 12, 25, 80, dust), glow(75, 30, 85, 8, nebula[0]), glow(65, 22, 10, 35, nebula[1]), glow(60, 20, 80, 50, nebula[0]), glow(55, 18, 20, 70, nebula[2]), glow(70, 25, 60, 92, nebula[1]), grad("165deg", ...base)].join(", ");
-}
+// Foto-Hintergründe (Pexels, frei nutzbar): ins Hochformat gedreht, auf 900 px
+// verkleinert, unten weich in die Grundfarbe `color` auslaufend (liegt in bg/).
+const photo = file => `url("bg/${file}")`;
 const BP_REWARDS = [{
   level: 1,
   type: "title",
@@ -998,8 +973,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-nacht",
   name: "Nachthimmel",
-  color: "#15213f",
-  image: [starField(14, 200, ["#cfe0ff", "#fff3d6"]), glow(80, 40, 50, 0, "rgb(70 110 200 / 0.35)"), grad("175deg", "#1c2d5c", "#0f1a38", "#080f22")].join(", ")
+  color: "#0b1424",
+  photo: true,
+  image: photo("nacht.webp")
 }, {
   level: 15,
   type: "frame",
@@ -1074,13 +1050,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-galaxie-gruen",
   name: "Grüne Galaxie",
-  color: "#0a2a20",
-  image: galaxy(2501, {
-    base: ["#06140f", "#0c3326", "#071b14"],
-    nebula: ["rgb(70 220 150 / 0.5)", "rgb(30 160 130 / 0.42)", "rgb(140 230 170 / 0.3)"],
-    dust: "rgb(2 10 6 / 0.65)",
-    tints: ["#b6ffd9", "#d8fff0"]
-  })
+  color: "#04150d",
+  photo: true,
+  image: photo("gruen.webp")
 }, {
   level: 26,
   type: "title",
@@ -1097,13 +1069,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-galaxie-blau",
   name: "Blaue Galaxie",
-  color: "#0b1a44",
-  image: galaxy(2701, {
-    base: ["#050a22", "#0e2257", "#060c28"],
-    nebula: ["rgb(90 150 255 / 0.5)", "rgb(50 100 220 / 0.42)", "rgb(140 190 255 / 0.3)"],
-    dust: "rgb(2 4 16 / 0.65)",
-    tints: ["#bcd4ff", "#e2ecff"]
-  })
+  color: "#04112a",
+  photo: true,
+  image: photo("blau.webp")
 }, {
   level: 28,
   type: "plate",
@@ -1135,13 +1103,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-galaxie-violett",
   name: "Violette Galaxie",
-  color: "#24103d",
-  image: galaxy(3001, {
-    base: ["#12061f", "#2c0f4a", "#170828"],
-    nebula: ["rgb(185 100 240 / 0.55)", "rgb(130 60 200 / 0.45)", "rgb(160 80 220 / 0.32)"],
-    dust: "rgb(6 0 14 / 0.65)",
-    tints: ["#e6c8ff", "#f3e6ff", "#c9a6ff"]
-  })
+  color: "#12061d",
+  photo: true,
+  image: photo("violett.webp")
 }];
 const BP_TYPES = {
   banner: "Profilhintergrund",
@@ -1157,7 +1121,11 @@ const equipped = (player, type) => {
 };
 const bgStyle = r => r ? {
   backgroundColor: r.color,
-  backgroundImage: r.image
+  backgroundImage: r.image,
+  ...(r.photo ? {
+    backgroundSize: "cover",
+    backgroundPosition: "center top"
+  } : {})
 } : {};
 
 // ---------- Darstellung der Kosmetik ----------
@@ -1755,7 +1723,14 @@ function backdropStyle(reward) {
   if (!reward) return {};
   return {
     backgroundColor: reward.color,
-    backgroundImage: `linear-gradient(180deg, rgb(20 26 36 / 0) 0%, rgb(20 26 36 / 0.25) 45%, rgb(20 26 36 / 0.6) 100%), ${reward.image}`
+    // Fotos sind heller und unruhiger als die Verläufe -> von oben an leicht abdunkeln
+    backgroundImage: `linear-gradient(180deg, rgb(20 26 36 / ${reward.photo ? 0.3 : 0}) 0%, rgb(20 26 36 / ${reward.photo ? 0.4 : 0.25}) 45%, rgb(20 26 36 / 0.6) 100%), ${reward.image}`,
+    // Foto: volle Breite oben, läuft im Bild selbst in die Grundfarbe aus
+    ...(reward.photo ? {
+      backgroundSize: "100% 100%, 100% auto",
+      backgroundRepeat: "no-repeat, no-repeat",
+      backgroundPosition: "top, center top"
+    } : {})
   };
 }
 function useBackdrop(setBackdrop, reward) {

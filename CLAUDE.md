@@ -98,10 +98,18 @@ wertet nur aus.
   etwa ab Monat 4. Claudio/Linnard (selten dabei) sind bewusst kein Ziel.
   Bei Regeländerungen die Simulation erneut laufen lassen. 34 Belohnungen (`BP_REWARDS`) in 5 Arten:
   Profilhintergrund, Rahmen, Namenshintergrund, Titel, Emblem.
-  Profilhintergründe sind mehrlagige Verläufe (`glow` = weicher Lichtschein,
-  `grad` = Verlauf in oklch); Galaxien (Grün Lv 25, Blau Lv 27, Violett
-  Lv 30) über `galaxy()` mit Nebel, Staubschleiern und `starField()`
-  (kachelbare SVG-Sterne als data-URI, fester Startwert).
+  Profilhintergründe: Spieltisch, Abendrot, Aurora, Glut, Goldener Tisch
+  sind mehrlagige CSS-Verläufe (`glow` = weicher Lichtschein, `grad` =
+  Verlauf in oklch). Nachthimmel (Lv 14) und die Galaxien (Grün Lv 25,
+  Blau Lv 27, Violett Lv 30) sind **Fotos von Pexels** (frei nutzbar, ohne
+  Namensnennung) im Ordner `bg/` (`photo: true`): ins Hochformat gedreht,
+  900 px breit, WebP (~30–230 KB), unten im Bild weich in die Grundfarbe
+  `color` auslaufend (die Seite geht darunter in dieser Farbe weiter);
+  Grüne Galaxie = anderer Ausschnitt des blauen Bildes, gespiegelt und
+  umgefärbt. Auf der Seite: Foto in voller Breite oben (`backdropStyle`),
+  oben leicht abgedunkelt; in kleinen Flächen `cover` (`bgStyle`). Neue
+  Fotos genauso aufbereiten (ImageMagick: crop, -rotate 90, -resize 900x,
+  Ausblend-Verlauf, -quality 70 WebP).
   Freigeschaltet = bestes Level aus IRGENDEINER Saison (`bestLevelEver`).
   Gespeichert wird nur die Ausrüstung: `players[].cosmetics = { banner,
   frame, plate, title, emblem }` (Item-IDs oder null). Rahmen + Emblem
