@@ -103,7 +103,8 @@ wertet nur aus.
   `color` auslaufend (die Seite geht darunter in dieser Farbe weiter).
   Nachthimmel + Galaxien: Pexels, ins Hochformat gedreht; Grüne Galaxie =
   anderer Ausschnitt des blauen Bildes, gespiegelt und umgefärbt.
-  Spieltisch (Filz), Abendrot, Aurora, Glut, Goldener Tisch (Blattgold):
+  Spieltisch (Filz), Abendrot, Aurora, Glut (glühende Kohlen, Glut oben
+  dunkel, Ausblendung nur 18 %, damit die Glut nicht verschwindet), Goldener Tisch (Blattgold):
   vom Nutzer geliefert, Landschaften als Hochformat-Ausschnitt (nicht
   gedreht) und weichgezeichnet (-blur 0x4…6), damit es nicht nach Foto
   aussieht; Gold NICHT weichzeichnen (Struktur soll sichtbar sein), nur
