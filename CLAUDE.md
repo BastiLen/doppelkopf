@@ -98,18 +98,20 @@ wertet nur aus.
   etwa ab Monat 4. Claudio/Linnard (selten dabei) sind bewusst kein Ziel.
   Bei Regeländerungen die Simulation erneut laufen lassen. 34 Belohnungen (`BP_REWARDS`) in 5 Arten:
   Profilhintergrund, Rahmen, Namenshintergrund, Titel, Emblem.
-  Profilhintergründe: Spieltisch, Abendrot, Aurora, Glut, Goldener Tisch
-  sind mehrlagige CSS-Verläufe (`glow` = weicher Lichtschein, `grad` =
-  Verlauf in oklch). Nachthimmel (Lv 14) und die Galaxien (Grün Lv 25,
-  Blau Lv 27, Violett Lv 30) sind **Fotos von Pexels** (frei nutzbar, ohne
-  Namensnennung) im Ordner `bg/` (`photo: true`): ins Hochformat gedreht,
-  900 px breit, WebP (~30–230 KB), unten im Bild weich in die Grundfarbe
-  `color` auslaufend (die Seite geht darunter in dieser Farbe weiter);
-  Grüne Galaxie = anderer Ausschnitt des blauen Bildes, gespiegelt und
-  umgefärbt. Auf der Seite: Foto in voller Breite oben (`backdropStyle`),
-  oben leicht abgedunkelt; in kleinen Flächen `cover` (`bgStyle`). Neue
-  Fotos genauso aufbereiten (ImageMagick: crop, -rotate 90, -resize 900x,
-  Ausblend-Verlauf, -quality 70 WebP).
+  Alle 9 Profilhintergründe sind **Fotos** im Ordner `bg/` (`photo: true`),
+  900 px breit, WebP (~7–230 KB), unten im Bild weich in die Grundfarbe
+  `color` auslaufend (die Seite geht darunter in dieser Farbe weiter).
+  Nachthimmel + Galaxien: Pexels, ins Hochformat gedreht; Grüne Galaxie =
+  anderer Ausschnitt des blauen Bildes, gespiegelt und umgefärbt.
+  Spieltisch (Filz), Abendrot, Aurora, Glut, Goldener Tisch (Blattgold):
+  vom Nutzer geliefert, Landschaften als Hochformat-Ausschnitt (nicht
+  gedreht) und weichgezeichnet (-blur 0x4…6), damit es nicht nach Foto
+  aussieht; Gold NICHT weichzeichnen (Struktur soll sichtbar sein), nur
+  -modulate 80. Bilder mit Wasserzeichen (iStock-Vorschau) nicht verwenden.
+  Auf der Seite: Foto in voller Breite oben (`backdropStyle`), oben leicht
+  abgedunkelt; in kleinen Flächen `cover` (`bgStyle`). Neue Fotos genauso
+  aufbereiten (ImageMagick: crop, ggf. -rotate 90, -resize 900x, -blur,
+  Ausblend-Verlauf unten 32 %, -quality 70 -define webp:method=6).
   Freigeschaltet = bestes Level aus IRGENDEINER Saison (`bestLevelEver`).
   Gespeichert wird nur die Ausrüstung: `players[].cosmetics = { banner,
   frame, plate, title, emblem }` (Item-IDs oder null). Rahmen + Emblem

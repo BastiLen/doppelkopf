@@ -879,11 +879,11 @@ function bestLevelEver(playerId, data) {
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 // Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
+// Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
+// Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join(", ")})`;
-// Weicher Lichtschein (elliptisch, läuft nach außen aus)
-const glow = (w, h, x, y, color) => `radial-gradient(ellipse ${w}% ${h}% at ${x}% ${y}%, ${color}, transparent 70%)`;
 
-// Foto-Hintergründe (Pexels, frei nutzbar): ins Hochformat gedreht, auf 900 px
+// Foto-Hintergründe (vom Nutzer ausgewählt): ins Hochformat gedreht, auf 900 px
 // verkleinert, unten weich in die Grundfarbe `color` auslaufend (liegt in bg/).
 const photo = file => `url("bg/${file}")`;
 const BP_REWARDS = [{
@@ -909,8 +909,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-spieltisch",
   name: "Spieltisch",
-  color: "#1f4a34",
-  image: [glow(80, 50, 30, 10, "rgb(90 190 130 / 0.45)"), glow(70, 45, 85, 70, "rgb(20 60 40 / 0.6)"), grad("170deg", "#2a6a49", "#163a28", "#0f2a1d")].join(", ")
+  color: "#0f3226",
+  photo: true,
+  image: photo("spieltisch.webp")
 }, {
   level: 5,
   type: "frame",
@@ -941,8 +942,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-abendrot",
   name: "Abendrot",
-  color: "#6a3330",
-  image: [glow(90, 45, 80, 8, "rgb(255 170 90 / 0.55)"), glow(70, 40, 20, 30, "rgb(220 90 120 / 0.4)"), grad("180deg", "#7a3a52", "#a14a35", "#4a2340", "#221326")].join(", ")
+  color: "#0a0710",
+  photo: true,
+  image: photo("abendrot.webp")
 }, {
   level: 10,
   type: "frame",
@@ -1005,8 +1007,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-aurora",
   name: "Aurora",
-  color: "#1d4a55",
-  image: [glow(90, 30, 30, 15, "rgb(80 230 170 / 0.45)"), glow(70, 30, 80, 35, "rgb(120 90 230 / 0.45)"), glow(60, 25, 45, 60, "rgb(60 180 200 / 0.3)"), grad("180deg", "#0c2f3a", "#0d2230", "#0a1420")].join(", ")
+  color: "#0a2a5a",
+  photo: true,
+  image: photo("aurora.webp")
 }, {
   level: 20,
   type: "frame",
@@ -1036,8 +1039,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-glut",
   name: "Glut",
-  color: "#5a1f16",
-  image: [glow(100, 40, 50, 105, "rgb(255 140 40 / 0.6)"), glow(60, 30, 20, 80, "rgb(230 70 30 / 0.45)"), glow(50, 25, 85, 60, "rgb(200 50 30 / 0.35)"), grad("180deg", "#1a0809", "#3e1210", "#7a2a14")].join(", ")
+  color: "#120507",
+  photo: true,
+  image: photo("glut.webp")
 }, {
   level: 25,
   type: "frame",
@@ -1084,8 +1088,9 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-goldtisch",
   name: "Goldener Tisch",
-  color: "#3d2e0c",
-  image: [glow(80, 45, 50, 0, "rgb(255 210 110 / 0.5)"), glow(60, 35, 50, 30, "rgb(200 150 40 / 0.3)"), grad("180deg", "#5a4210", "#2e2208", "#160f03")].join(", ")
+  color: "#2a1c06",
+  photo: true,
+  image: photo("goldtisch.webp")
 }, {
   level: 30,
   type: "frame",
