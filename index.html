@@ -881,6 +881,8 @@ function bestLevelEver(playerId, data) {
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 // Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
 // Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
+// Farbverläufe "in oklch", damit sie in der Mitte nicht grau werden; die
+// Hintergrundfarbe darunter dient als Rückfall für ältere Browser.
 const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join(", ")})`;
 
 // Foto-Hintergründe (vom Nutzer ausgewählt): ins Hochformat gedreht, auf 900 px
@@ -909,7 +911,7 @@ const BP_REWARDS = [{
   type: "banner",
   id: "b-spieltisch",
   name: "Spieltisch",
-  color: "#0f3226",
+  color: "#0d2a1c",
   photo: true,
   image: photo("spieltisch.webp")
 }, {
