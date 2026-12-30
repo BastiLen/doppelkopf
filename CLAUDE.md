@@ -74,6 +74,12 @@ wertet nur aus.
   `STAT_TRENDS`; gerechnet wird mit `computePlayerStats` auf die ersten n
   Spiele, damit Kachel und Verlauf nie auseinanderlaufen. Gilt für die
   gewählte Saison. Neue Kacheln brauchen dort einen Eintrag.
+- **Patch Notes (Reiter im Spiel-Tab, `GameTab`/`PatchNotes`):** Bei JEDER
+  für Nutzer sichtbaren Änderung oben in `PATCH_NOTES` ergänzen (Datum in
+  deutscher Zeit; gleiches Datum -> gleicher Eintrag; Typen neu/besser/fix;
+  kurz und ohne Technik). Goldener Punkt am Reiter = ungelesen, pro Gerät
+  in localStorage (`doko:patchnotes`). Der Spiel-Reiter wird nur
+  ausgeblendet, damit eine angefangene Runde erhalten bleibt.
 - **Saisons = Kalenderjahre:** Ein Spiel gehört zur Saison des Jahres, in dem
   es BEGONNEN hat (`seasonOf`, nach `startedAt`; ein Silvesterabend zählt
   zur alten Saison). Statistik, Ranglisten und Duelle bekommen nur die Spiele

@@ -2098,7 +2098,7 @@ function App() {
       ...S.main,
       ...backdropStyle(rewardById(backdrop))
     }
-  }, tab === "spiel" && /*#__PURE__*/React.createElement(GameManager, {
+  }, tab === "spiel" && /*#__PURE__*/React.createElement(GameTab, {
     data: data,
     update: update,
     confirm: confirm,
@@ -2969,11 +2969,17 @@ function GameManager({
   data,
   update,
   confirm,
-  setBackdrop
+  setBackdrop,
+  onSummary
 }) {
   // ID des Spiels, dessen Zusammenfassung gerade angezeigt wird
   const [summaryId, setSummaryId] = useState(null);
   const activeGame = data.games.find(g => g.status === "active");
+  // Im Spielergebnis blendet GameTab die Reiter aus
+  const inSummary = !activeGame && !!summaryId && data.games.some(g => g.id === summaryId);
+  useLayoutEffect(() => {
+    onSummary(inSummary);
+  }, [inSummary, onSummary]);
   if (activeGame) {
     return /*#__PURE__*/React.createElement(ActiveGame, {
       data: data,
@@ -2999,6 +3005,127 @@ function GameManager({
     update: update,
     onOpenGame: id => setSummaryId(id)
   });
+}
+
+// ---------- Patch Notes ----------
+// Neueste zuerst. Bei jeder sichtbaren Änderung hier einen Eintrag ergänzen
+// (gleiches Datum -> in den bestehenden Eintrag). type: neu | besser | fix
+const PATCH_NOTES = [{
+  date: "2026-12-31",
+  title: "Entwicklung & Patch Notes",
+  items: [["neu", "Spielerstatistik: Kachel antippen und sehen, wie sich der Wert von Spiel zu Spiel entwickelt hat."], ["neu", "Patch Notes: Hier unter „Spiel“ steht ab jetzt, was neu ist."]]
+}, {
+  date: "2026-12-06",
+  title: "Neue Hintergründe",
+  items: [["besser", "Alle 9 Profilhintergründe im Battle Pass sind jetzt echte Fotos: Filz, Abendrot, Nachthimmel, Aurora, Glut, Blattgold und drei Galaxien."]]
+}, {
+  date: "2026-12-05",
+  title: "Battle Pass & Saisons",
+  items: [["neu", "Battle Pass: Sammelt XP mit Runden, Siegen und Aufträgen und schaltet bis Level 30 Belohnungen frei."], ["neu", "Spind: Hintergrund, Rahmen, Namenshintergrund, Titel und Emblem ausrüsten. Jede Belohnung hat eine Vorschau, auch vor dem Freischalten."], ["neu", "Aufhol-Bonus: Wer in der Saison zurückliegt, bekommt später im Jahr mehr XP."], ["neu", "Saisons: Jedes Kalenderjahr zählt für sich. „Alle Saisons“ zeigt weiterhin alles zusammen."], ["neu", "Siegesbildschirm: Nach dem Spiel wird der Sieger mit seiner Ausrüstung gefeiert."], ["fix", "Goldene und andere Rahmen waren kaum zu sehen."], ["fix", "Im Spind blieb nach dem Abwählen ein weißer Rand stehen."]]
+}, {
+  date: "2026-11-17",
+  title: "Neuer Look",
+  items: [["neu", "Tab-Leiste unten mit Icons, besser mit dem Daumen erreichbar."], ["besser", "Ruhigere Rahmen und besser unterscheidbare Spielerfarben in den Graphen."], ["fix", "Auf dem iPhone lag die Kopfzeile unter der Statusleiste."]]
+}, {
+  date: "2026-11-05",
+  title: "Statistik-Update",
+  items: [["neu", "Siegesserie und Pechsträhne: längste Serien über mehrere Spiele, mit Datum."], ["neu", "Ø Punkte pro Sieg-Runde."], ["neu", "Gewichtete Ranglisten: Wenige Spiele zählen nicht mehr so viel wie viele."], ["neu", "Duelle: Endstand des ausgewählten Spiels."], ["besser", "Statistiken, Ranglisten und Duelle übersichtlicher aufgebaut."]]
+}, {
+  date: "2026-09-22",
+  title: "Runden bearbeiten & teilen",
+  items: [["neu", "Runden nachträglich bearbeiten oder löschen."], ["neu", "Zusammenfassung nach dem Spiel, die sich teilen lässt."], ["neu", "Datensicherung herunterladen und wieder einspielen (Tab „Spieler“)."]]
+}];
+const PATCH_TYPES = {
+  neu: {
+    label: "Neu",
+    color: C => C.accent
+  },
+  besser: {
+    label: "Besser",
+    color: C => C.text
+  },
+  fix: {
+    label: "Behoben",
+    color: C => C.textDim
+  }
+};
+
+// Merkt sich pro Gerät, bis zu welchem Stand die Patch Notes gelesen sind.
+// Datum + Anzahl Punkte, damit auch Ergänzungen am selben Tag als neu gelten.
+const PATCH_KEY = "doko:patchnotes";
+const patchStamp = () => `${PATCH_NOTES[0].date}/${PATCH_NOTES[0].items.length}`;
+const patchUnread = () => {
+  try {
+    return localStorage.getItem(PATCH_KEY) !== patchStamp();
+  } catch (e) {
+    return false;
+  }
+};
+function GameTab(props) {
+  const [sub, setSub] = useState("spiel"); // spiel | patch
+  const [unread, setUnread] = useState(patchUnread);
+  const [inSummary, setInSummary] = useState(false);
+  const open = id => {
+    setSub(id);
+    if (id !== "patch") return;
+    setUnread(false);
+    try {
+      localStorage.setItem(PATCH_KEY, patchStamp());
+    } catch (e) {}
+  };
+  return /*#__PURE__*/React.createElement(React.Fragment, null, !inSummary && /*#__PURE__*/React.createElement("div", {
+    style: S.subNav
+  }, [["spiel", "Spiel"], ["patch", "Patch Notes"]].map(([id, label]) => /*#__PURE__*/React.createElement("button", {
+    key: id,
+    onClick: () => open(id),
+    "aria-pressed": sub === id,
+    style: {
+      ...S.subNavBtn,
+      ...(sub === id ? S.subNavBtnActive : {})
+    }
+  }, label, id === "patch" && unread && /*#__PURE__*/React.createElement("span", {
+    style: S.patchDot,
+    role: "img",
+    "aria-label": "ungelesen"
+  })))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: sub === "spiel" ? "block" : "none"
+    }
+  }, /*#__PURE__*/React.createElement(GameManager, {
+    ...props,
+    onSummary: setInSummary
+  })), sub === "patch" && /*#__PURE__*/React.createElement(PatchNotes, null));
+}
+function PatchNotes() {
+  return /*#__PURE__*/React.createElement("section", null, /*#__PURE__*/React.createElement("div", {
+    style: S.sectionHead
+  }, /*#__PURE__*/React.createElement("h2", {
+    style: S.h2
+  }, "Patch Notes")), PATCH_NOTES.map((p, i) => /*#__PURE__*/React.createElement("article", {
+    key: p.date,
+    style: S.patchCard
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.patchDate
+  }, p.date.split("-").reverse().join("."), i === 0 && /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.pill,
+      ...S.pillOk,
+      fontSize: 11,
+      padding: "2px 8px"
+    }
+  }, "Aktuell")), /*#__PURE__*/React.createElement("h3", {
+    style: S.patchTitle
+  }, p.title), /*#__PURE__*/React.createElement("ul", {
+    style: S.patchList
+  }, p.items.map(([type, text], k) => /*#__PURE__*/React.createElement("li", {
+    key: k,
+    style: S.patchItem
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...S.patchTag,
+      color: PATCH_TYPES[type].color(C)
+    }
+  }, PATCH_TYPES[type].label), /*#__PURE__*/React.createElement("span", null, text)))))));
 }
 
 // ---------- Setup: 4 Spieler auswählen ----------
@@ -5933,6 +6060,56 @@ const S = {
   // Pass-Kopfkarte, wenn der Profilhintergrund schon hinter der Seite liegt
   bpHeroOnBackdrop: {
     background: "rgb(20 26 36 / 0.35)"
+  },
+  // ---- Patch Notes ----
+  patchDot: {
+    display: "inline-block",
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    background: C.accent,
+    marginLeft: 6,
+    verticalAlign: "middle"
+  },
+  patchCard: {
+    background: C.panel,
+    border: `1px solid ${C.line}`,
+    borderRadius: 12,
+    padding: "14px",
+    marginBottom: 12
+  },
+  patchDate: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 20,
+    fontSize: 12,
+    color: C.textDim,
+    fontVariantNumeric: "tabular-nums"
+  },
+  patchTitle: {
+    fontSize: 16,
+    fontWeight: 700,
+    margin: "2px 0 10px"
+  },
+  patchList: {
+    listStyle: "none",
+    margin: 0,
+    padding: 0
+  },
+  patchItem: {
+    display: "grid",
+    gridTemplateColumns: "58px 1fr",
+    gap: 8,
+    fontSize: 14,
+    lineHeight: 1.45,
+    padding: "7px 0",
+    borderTop: `1px solid ${C.line}`
+  },
+  patchTag: {
+    fontSize: 12,
+    fontWeight: 700,
+    lineHeight: "20px"
   },
   // ---- Entwicklung einer Kennzahl ----
   statCardTap: {
