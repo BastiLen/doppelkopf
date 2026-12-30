@@ -2300,6 +2300,11 @@ const ICONS = {
   }], ["path", {
     d: "m6 6 12 12"
   }]],
+  trendingUp: [["path", {
+    d: "m22 7-8.5 8.5-5-5L2 17"
+  }], ["path", {
+    d: "M16 7h6v6"
+  }]],
   chevronLeft: [["path", {
     d: "m15 18-6-6 6-6"
   }]],
@@ -4416,6 +4421,7 @@ function StatsView({
     return /*#__PURE__*/React.createElement(PlayerStatDetail, {
       player: selected.player,
       stats: selected.stats,
+      games: data.games,
       setBackdrop: setBackdrop,
       onBack: () => setSelectedId(null)
     });
@@ -4486,12 +4492,344 @@ function describeStreakWhen(when) {
   return `${fromTxt} \u2013 ${formatDate(to.at)}\n\xFCber ${to.gameIdx - from.gameIdx + 1} Spiele`;
 }
 
+// ---------- Entwicklung einer Kennzahl (Kachel in der Spieler-Statistik antippen) ----------
+// Zwei Werte pro Spiel: „Stand danach" (Kennzahl über alle Spiele bis dahin; der
+// letzte Wert entspricht der Kachel) und „in diesem Spiel" (nur dieses eine Spiel).
+// Beides kommt aus computePlayerStats, damit Kachel und Verlauf nie auseinanderlaufen.
+const trendPct = v => `${Math.round(v * 100)}%`;
+const trendNum1 = v => (Math.round(v * 10) / 10).toFixed(1);
+const gamesText = n => `${n} ${n === 1 ? "Spiel" : "Spiele"}`;
+const STAT_TRENDS = {
+  gameWinRate: {
+    title: "Win-Rate (Spiele)",
+    value: s => s.gameWinRate,
+    fmt: trendPct,
+    range: [0, 1],
+    gameText: s => s.gameWins ? "Sieg" : `Platz ${s.placements[0]}`,
+    note: "Graue Punkte oben = Spiel gewonnen, unten = nicht gewonnen."
+  },
+  avgPlacement: {
+    title: "Ø Platzierung",
+    value: s => s.avgPlacement,
+    fmt: trendNum1,
+    range: [1, 4],
+    invert: true,
+    gameText: s => `Platz ${s.placements[0]}`,
+    note: "Platz 1 ist oben: Steigt die Linie, wird die Platzierung besser."
+  },
+  roundWinRate: {
+    title: "Win-Rate (Runden)",
+    value: s => s.roundsPlayed ? s.roundWinRate : null,
+    fmt: trendPct,
+    range: [0, 1]
+  },
+  soloWinRate: {
+    title: "Solo-Quote",
+    value: s => s.soloPlayed ? s.soloWinRate : null,
+    fmt: trendPct,
+    range: [0, 1],
+    gameText: s => s.soloPlayed ? `${s.soloWon} von ${s.soloPlayed}` : "kein Solo",
+    note: "Spiele ohne eigenes Solo haben keinen Punkt."
+  },
+  winStreak: {
+    title: "Siegesserie",
+    value: s => s.longestRoundWinStreak,
+    streak: true,
+    fmt: String,
+    runLabel: "Rekord danach",
+    note: "Graue Punkte: längste Siegesserie, die in dem Spiel erreicht wurde, inklusive mitgebrachter Siege aus dem Spiel davor."
+  },
+  lossStreak: {
+    title: "Pechsträhne",
+    value: s => s.longestRoundLossStreak,
+    streak: false,
+    fmt: String,
+    runLabel: "Rekord danach",
+    note: "Graue Punkte: längste Pechsträhne, die in dem Spiel erreicht wurde, inklusive mitgebrachter Niederlagen aus dem Spiel davor."
+  },
+  totalPoints: {
+    title: "Gesamtpunkte",
+    value: s => s.totalPoints,
+    fmt: String
+  },
+  avgPointsPerRound: {
+    title: "Ø pro Runde",
+    value: s => s.roundsPlayed ? s.avgPointsPerRound : null,
+    fmt: trendNum1
+  },
+  avgPointsPerWonRound: {
+    title: "Ø pro Sieg-Runde",
+    value: s => s.roundWins ? s.avgPointsPerWonRound : null,
+    fmt: trendNum1,
+    gameText: s => s.roundWins ? trendNum1(s.avgPointsPerWonRound) : "kein Rundensieg"
+  },
+  bestRound: {
+    title: "Beste Runde",
+    value: s => s.bestRound,
+    fmt: String,
+    runLabel: "Rekord danach"
+  },
+  avgPointsPerGame: {
+    title: "Ø pro Spiel",
+    value: s => s.avgPointsPerGame,
+    fmt: trendNum1,
+    gameText: s => String(s.totalPoints)
+  }
+};
+function computeStatTrend(playerId, games, trend) {
+  const chrono = games.filter(g => g.status === "finished" && g.playerIds.includes(playerId)).sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+  let carry = 0; // laufende Runden-Serie, spielübergreifend
+  return chrono.map((g, i) => {
+    const own = computePlayerStats(playerId, [g]);
+    let single = trend.value(own);
+    if (trend.streak !== undefined) {
+      single = 0;
+      g.rounds.forEach(r => {
+        const won = analyzeRound(r, g.playerIds).winners.includes(playerId);
+        carry = won === trend.streak ? carry + 1 : 0;
+        single = Math.max(single, carry);
+      });
+    }
+    return {
+      id: g.id,
+      at: g.finishedAt,
+      single,
+      singleText: trend.gameText ? trend.gameText(own) : single === null ? "—" : trend.fmt(single),
+      running: trend.value(computePlayerStats(playerId, chrono.slice(0, i + 1)))
+    };
+  });
+}
+function StatTrendDialog({
+  player,
+  games,
+  trendId,
+  onClose
+}) {
+  const trend = STAT_TRENDS[trendId];
+  const rows = computeStatTrend(player.id, games, trend);
+  const [sel, setSel] = useState(rows.length - 1);
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") setSel(s => Math.max(0, s - 1));
+      if (e.key === "ArrowRight") setSel(s => Math.min(rows.length - 1, s + 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows.length, onClose]);
+  const row = rows[Math.min(sel, rows.length - 1)];
+  const show = v => v === null ? "—" : trend.fmt(v);
+  const runLabel = trend.runLabel || "Stand danach";
+  return /*#__PURE__*/React.createElement("div", {
+    style: S.modalBackdrop,
+    onClick: onClose
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.trendCard,
+    onClick: e => e.stopPropagation(),
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-label": `Entwicklung ${trend.title}`
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.trendHead
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.previewType
+  }, "Entwicklung · ", player.name), /*#__PURE__*/React.createElement("div", {
+    style: S.previewName
+  }, trend.title)), /*#__PURE__*/React.createElement("button", {
+    style: S.trendClose,
+    onClick: onClose,
+    "aria-label": "Schließen"
+  }, /*#__PURE__*/React.createElement(Icon, {
+    name: "x",
+    size: 18,
+    stroke: 2.4
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: S.trendReadout
+  }, /*#__PURE__*/React.createElement("div", {
+    style: S.trendReadoutTitle
+  }, "Spiel ", sel + 1, " von ", rows.length, " · ", formatDate(row.at)), /*#__PURE__*/React.createElement("div", {
+    style: S.trendValues
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: S.trendKey
+  }, /*#__PURE__*/React.createElement("span", {
+    style: S.trendKeyLine
+  }), runLabel), /*#__PURE__*/React.createElement("div", {
+    style: S.trendValue
+  }, show(row.running))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: S.trendKey
+  }, /*#__PURE__*/React.createElement("span", {
+    style: S.trendKeyDot
+  }), "in diesem Spiel"), /*#__PURE__*/React.createElement("div", {
+    style: S.trendValue
+  }, row.singleText)))), /*#__PURE__*/React.createElement(TrendChart, {
+    rows: rows,
+    trend: trend,
+    sel: sel,
+    onSelect: setSel
+  }), /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...S.graphNote,
+      textAlign: "left",
+      margin: "6px 0 12px"
+    }
+  }, rows.length === 1 ? "Ab dem zweiten Spiel entsteht hier eine Linie." : "Ins Diagramm tippen, um ein Spiel auszuwählen.", trend.note ? ` ${trend.note}` : ""), /*#__PURE__*/React.createElement("table", {
+    style: S.trendTable
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", {
+    style: {
+      ...S.trendTh,
+      textAlign: "left"
+    }
+  }, "Spiel"), /*#__PURE__*/React.createElement("th", {
+    style: S.trendTh
+  }, "in diesem Spiel"), /*#__PURE__*/React.createElement("th", {
+    style: S.trendTh
+  }, runLabel))), /*#__PURE__*/React.createElement("tbody", null, rows.map((r, i) => /*#__PURE__*/React.createElement("tr", {
+    key: r.id,
+    onClick: () => setSel(i),
+    style: {
+      cursor: "pointer",
+      background: i === sel ? "rgb(224 182 79 / 0.14)" : "transparent"
+    }
+  }, /*#__PURE__*/React.createElement("td", {
+    style: {
+      ...S.trendTd,
+      textAlign: "left",
+      color: C.textDim,
+      whiteSpace: "nowrap"
+    }
+  }, i + 1, " · ", formatDate(r.at)), /*#__PURE__*/React.createElement("td", {
+    style: S.trendTd
+  }, r.singleText), /*#__PURE__*/React.createElement("td", {
+    style: {
+      ...S.trendTd,
+      fontWeight: 700
+    }
+  }, show(r.running)))).reverse()))));
+}
+
+// Linie = Stand nach jedem Spiel, Punkte = Wert des einzelnen Spiels (gleiche Achse)
+function TrendChart({
+  rows,
+  trend,
+  sel,
+  onSelect
+}) {
+  const W = 320,
+    H = 190,
+    padL = 38,
+    padR = 12,
+    padT = 12,
+    padB = 26;
+  const n = rows.length;
+  let ticks, lo, hi;
+  if (trend.range) {
+    [lo, hi] = trend.range;
+    ticks = hi === 1 ? [0, 0.25, 0.5, 0.75, 1] : [1, 2, 3, 4];
+  } else {
+    const max = Math.max(1, ...rows.flatMap(r => [r.single, r.running]).filter(v => v !== null));
+    const rough = max / 4;
+    const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+    const step = Math.max(1, [1, 2, 5, 10].find(m => m * mag >= rough) * mag);
+    lo = 0;
+    hi = Math.ceil(max / step) * step;
+    ticks = [];
+    for (let v = 0; v <= hi; v += step) ticks.push(v);
+  }
+  const xAt = i => n === 1 ? (padL + W - padR) / 2 : padL + 8 + i / (n - 1) * (W - padL - padR - 16);
+  const yAt = v => {
+    const t = (v - lo) / (hi - lo);
+    return padT + (trend.invert ? t : 1 - t) * (H - padT - padB);
+  };
+  const pick = e => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - box.left) / box.width * W;
+    const i = n === 1 ? 0 : Math.round((x - padL - 8) / (W - padL - padR - 16) * (n - 1));
+    onSelect(Math.min(n - 1, Math.max(0, i)));
+  };
+  const xStep = [1, 2, 5, 10, 20, 50, 100].find(s => n / s <= 6) || 200;
+  const xTicks = [];
+  for (let t = xStep === 1 ? 1 : xStep; t <= n; t += xStep) xTicks.push(t);
+  if (xStep > 1) xTicks.unshift(1);
+  const line = rows.map((r, i) => ({
+    v: r.running,
+    i
+  })).filter(p => p.v !== null);
+  const s = rows[sel];
+  const label = v => trend.range && hi === 1 ? trendPct(v) : v;
+  return /*#__PURE__*/React.createElement("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    style: S.trendSvg,
+    role: "img",
+    "aria-label": `Verlauf ${trend.title} über ${gamesText(n)}, Werte in der Tabelle darunter`,
+    onPointerDown: pick,
+    onPointerMove: e => (e.pointerType === "mouse" || e.buttons) && pick(e)
+  }, ticks.map(t => /*#__PURE__*/React.createElement("g", {
+    key: t
+  }, /*#__PURE__*/React.createElement("line", {
+    x1: padL,
+    x2: W - padR,
+    y1: yAt(t),
+    y2: yAt(t),
+    stroke: C.lineSolid,
+    strokeWidth: "1"
+  }), /*#__PURE__*/React.createElement("text", {
+    x: padL - 7,
+    y: yAt(t) + 4,
+    textAnchor: "end",
+    fontSize: "11",
+    fill: C.textDim
+  }, label(t)))), xTicks.map(t => /*#__PURE__*/React.createElement("text", {
+    key: t,
+    x: xAt(t - 1),
+    y: H - 7,
+    textAnchor: "middle",
+    fontSize: "11",
+    fill: C.textDim
+  }, t)), /*#__PURE__*/React.createElement("line", {
+    x1: xAt(sel),
+    x2: xAt(sel),
+    y1: padT,
+    y2: H - padB,
+    stroke: C.textDim,
+    strokeWidth: "1",
+    strokeDasharray: "3 3"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: line.map((p, k) => `${k ? "L" : "M"} ${xAt(p.i)} ${yAt(p.v)}`).join(" "),
+    fill: "none",
+    stroke: C.accent,
+    strokeWidth: "2.5",
+    strokeLinejoin: "round",
+    strokeLinecap: "round"
+  }), rows.map((r, i) => r.single === null ? null : /*#__PURE__*/React.createElement("circle", {
+    key: r.id,
+    cx: xAt(i),
+    cy: yAt(r.single),
+    r: n > 40 ? 2.5 : 4,
+    fill: i === sel ? C.text : C.textDim,
+    stroke: C.panel2,
+    strokeWidth: "1.5"
+  })), s.running !== null && /*#__PURE__*/React.createElement("circle", {
+    cx: xAt(sel),
+    cy: yAt(s.running),
+    r: "5",
+    fill: C.accent,
+    stroke: C.panel2,
+    strokeWidth: "2"
+  }));
+}
+
 // ---------- Detailansicht eines Spielers ----------
 // Aufbau: Kopf (Spiele/Runden + aktuelle Serie), dann drei Gruppen mit je
 // gerader Kachelzahl: Spiele, Runden, Punkte. Keine doppelten Kennzahlen.
 function PlayerStatDetail({
   player,
   stats,
+  games,
   setBackdrop,
   onBack
 }) {
@@ -4503,6 +4841,9 @@ function PlayerStatDetail({
   const pct = v => `${Math.round(v * 100)}%`;
   const num1 = v => (Math.round(v * 10) / 10).toFixed(1);
   const hasGames = stats.gamesPlayed > 0;
+  // Angetippte Kennzahl (Schlüssel aus STAT_TRENDS) -> Verlauf als Dialog
+  const [trendId, setTrendId] = useState(null);
+  const closeTrend = useCallback(() => setTrendId(null), []);
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   // Serie auf Spiel-Ebene: Sieg = Platz 1, sonst „ohne Sieg" (Platz 2 ist keine Niederlage)
@@ -4541,35 +4882,47 @@ function PlayerStatDetail({
     }
   }, streakText))), !hasGames && /*#__PURE__*/React.createElement("p", {
     style: S.hint
-  }, player.name, " hat noch kein abgeschlossenes Spiel gespielt."), hasGames && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, player.name, " hat noch kein abgeschlossenes Spiel gespielt."), hasGames && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...S.graphNote,
+      margin: "0 0 4px",
+      textAlign: "left"
+    }
+  }, "Kachel antippen, um die Entwicklung pro Spiel zu sehen."), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Spiele · Platzierung am Spielende"), /*#__PURE__*/React.createElement("div", {
     style: S.statGrid
   }, /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("gameWinRate"),
     label: "Win-Rate",
     value: pct(stats.gameWinRate),
     accent: true,
     sub: `${stats.gameWins} von ${plural(stats.gamesPlayed, "Spiel", "Spielen")} gewonnen`
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("avgPlacement"),
     label: "Ø Platzierung",
     value: num1(stats.avgPlacement),
     sub: "1.0 = immer Erster"
   }), /*#__PURE__*/React.createElement(PlacementBars, {
+    onClick: () => setTrendId("avgPlacement"),
     placements: stats.placements
   })), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Runden"), /*#__PURE__*/React.createElement("div", {
     style: S.statGrid
   }, /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("roundWinRate"),
     label: "Win-Rate",
     value: pct(stats.roundWinRate),
     accent: true,
     sub: `${stats.roundWins} von ${stats.roundsPlayed} gewonnen`
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: stats.soloPlayed > 0 ? () => setTrendId("soloWinRate") : undefined,
     label: "Solo-Quote",
     value: stats.soloPlayed > 0 ? pct(stats.soloWinRate) : "—",
     sub: stats.soloPlayed > 0 ? `${stats.soloWon} von ${plural(stats.soloPlayed, "Solo", "Solos")} gewonnen` : "noch kein Solo"
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("winStreak"),
     label: "Siegesserie",
     icon: "flame",
     iconColor: C.green,
@@ -4578,6 +4931,7 @@ function PlayerStatDetail({
     sub: `Rekord: ${stats.longestRoundWinStreak === 1 ? "Runde" : "Runden"} am St\xFCck gewonnen`,
     detail: describeStreakWhen(stats.longestRoundWinStreakWhen)
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("lossStreak"),
     label: "Pechstr\xE4hne",
     icon: "cloudRain",
     iconColor: C.red,
@@ -4596,43 +4950,78 @@ function PlayerStatDetail({
   }, "Punkte"), /*#__PURE__*/React.createElement("div", {
     style: S.statGrid
   }, /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("totalPoints"),
     label: "Gesamtpunkte",
     value: stats.totalPoints,
     accent: true,
     wide: true,
     sub: "über alle Spiele"
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("avgPointsPerRound"),
     label: "Ø pro Runde",
     value: num1(stats.avgPointsPerRound),
     sub: "inkl. verlorener Runden"
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("avgPointsPerWonRound"),
     label: "Ø pro Sieg-Runde",
     value: stats.roundWins > 0 ? num1(stats.avgPointsPerWonRound) : "—",
     sub: "nur gewonnene Runden"
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("bestRound"),
     label: "Beste Runde",
     value: stats.bestRound ?? "—",
     sub: "meiste Punkte auf einmal"
   }), /*#__PURE__*/React.createElement(StatCard, {
+    onClick: () => setTrendId("avgPointsPerGame"),
     label: "Ø pro Spiel",
     value: num1(stats.avgPointsPerGame),
     sub: "hängt von der Spiellänge ab"
-  }))));
+  }))), trendId && /*#__PURE__*/React.createElement(StatTrendDialog, {
+    key: trendId,
+    player: player,
+    games: games,
+    trendId: trendId,
+    onClose: closeTrend
+  }));
 }
+
+// Macht eine Kachel antippbar (auch per Tastatur) und zeigt ein kleines Verlaufs-Symbol
+const tappable = onClick => onClick ? {
+  role: "button",
+  tabIndex: 0,
+  onClick,
+  onKeyDown: e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onClick();
+    }
+  }
+} : {};
+const TrendMark = () => /*#__PURE__*/React.createElement("span", {
+  style: S.trendMark
+}, /*#__PURE__*/React.createElement(Icon, {
+  name: "trendingUp",
+  size: 14,
+  stroke: 2.2,
+  color: C.textDim
+}));
 
 // Verteilung der Platzierungen (1.–4.) als kleine Balken, volle Breite.
 function PlacementBars({
-  placements
+  placements,
+  onClick
 }) {
   const counts = [1, 2, 3, 4].map(p => placements.filter(x => x === p).length);
   const max = Math.max(1, ...counts);
   return /*#__PURE__*/React.createElement("div", {
     className: "doko-card",
+    ...tappable(onClick),
     style: {
       ...S.statCard,
+      ...(onClick ? S.statCardTap : {}),
       gridColumn: "1 / -1"
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, onClick && /*#__PURE__*/React.createElement(TrendMark, null), /*#__PURE__*/React.createElement("div", {
     style: S.statCardLabel
   }, "Platzierungen"), /*#__PURE__*/React.createElement("div", {
     style: S.placeBars
@@ -4663,17 +5052,20 @@ function StatCard({
   valueColor,
   detail,
   icon,
-  iconColor
+  iconColor,
+  onClick
 }) {
   return /*#__PURE__*/React.createElement("div", {
     className: "doko-card",
+    ...tappable(onClick),
     style: {
       ...S.statCard,
+      ...(onClick ? S.statCardTap : {}),
       ...(wide ? {
         gridColumn: "1 / -1"
       } : {})
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, onClick && /*#__PURE__*/React.createElement(TrendMark, null), /*#__PURE__*/React.createElement("div", {
     style: {
       ...S.statCardLabel,
       ...(icon ? S.statCardLabelWithIcon : {})
@@ -5541,6 +5933,117 @@ const S = {
   // Pass-Kopfkarte, wenn der Profilhintergrund schon hinter der Seite liegt
   bpHeroOnBackdrop: {
     background: "rgb(20 26 36 / 0.35)"
+  },
+  // ---- Entwicklung einer Kennzahl ----
+  statCardTap: {
+    position: "relative",
+    cursor: "pointer",
+    WebkitTapHighlightColor: "transparent"
+  },
+  trendMark: {
+    position: "absolute",
+    top: 11,
+    right: 12,
+    lineHeight: 0,
+    opacity: 0.7
+  },
+  trendCard: {
+    width: "100%",
+    maxWidth: 420,
+    maxHeight: "82dvh",
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    background: C.panel2,
+    border: `1px solid ${C.line}`,
+    borderRadius: 16,
+    padding: 16,
+    textShadow: "none"
+  },
+  trendHead: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 8
+  },
+  trendClose: {
+    width: 40,
+    height: 40,
+    margin: "-8px -8px 0 0",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "transparent",
+    border: "none",
+    color: C.textDim,
+    cursor: "pointer"
+  },
+  trendReadout: {
+    background: C.panel,
+    borderRadius: 10,
+    padding: "10px 12px",
+    margin: "12px 0"
+  },
+  trendReadoutTitle: {
+    fontSize: 12,
+    color: C.textDim,
+    fontVariantNumeric: "tabular-nums"
+  },
+  trendValues: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: 10,
+    marginTop: 8
+  },
+  trendKey: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    fontSize: 12,
+    color: C.textDim
+  },
+  trendKeyLine: {
+    width: 14,
+    height: 3,
+    borderRadius: 2,
+    background: C.accent
+  },
+  trendKeyDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    background: C.textDim
+  },
+  trendValue: {
+    fontSize: 18,
+    fontWeight: 800,
+    marginTop: 2,
+    fontVariantNumeric: "tabular-nums"
+  },
+  trendSvg: {
+    width: "100%",
+    height: "auto",
+    display: "block",
+    cursor: "pointer",
+    touchAction: "pan-y",
+    userSelect: "none",
+    WebkitUserSelect: "none"
+  },
+  trendTable: {
+    width: "100%",
+    borderCollapse: "collapse",
+    fontSize: 13,
+    fontVariantNumeric: "tabular-nums"
+  },
+  trendTh: {
+    fontSize: 11,
+    fontWeight: 600,
+    color: C.textDim,
+    textAlign: "right",
+    padding: "6px"
+  },
+  trendTd: {
+    textAlign: "right",
+    padding: "10px 6px",
+    borderTop: `1px solid ${C.line}`
   },
   // ---- Belohnungs-Vorschau ----
   previewCard: {

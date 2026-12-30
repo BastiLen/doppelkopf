@@ -67,6 +67,13 @@ wertet nur aus.
   Runden in Erfassungsreihenfolge; Spiele ohne den Spieler zählen nicht).
   Darunter steht, wann die Serie war (Datum + Runden bzw. Zeitraum + Anzahl
   Spiele); bei gleich langen Serien wird die jüngste angezeigt.
+- **Entwicklung pro Kennzahl:** Jede Kachel der Spieler-Statistik ist
+  antippbar (`tappable`, `TrendMark`) und öffnet `StatTrendDialog`: goldene
+  Linie = Stand nach jedem Spiel (letzter Wert = Kachel), graue Punkte =
+  Wert nur in diesem Spiel, dazu Tabelle aller Spiele. Kennzahlen stehen in
+  `STAT_TRENDS`; gerechnet wird mit `computePlayerStats` auf die ersten n
+  Spiele, damit Kachel und Verlauf nie auseinanderlaufen. Gilt für die
+  gewählte Saison. Neue Kacheln brauchen dort einen Eintrag.
 - **Saisons = Kalenderjahre:** Ein Spiel gehört zur Saison des Jahres, in dem
   es BEGONNEN hat (`seasonOf`, nach `startedAt`; ein Silvesterabend zählt
   zur alten Saison). Statistik, Ranglisten und Duelle bekommen nur die Spiele
