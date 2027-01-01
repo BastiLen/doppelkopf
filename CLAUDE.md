@@ -88,6 +88,20 @@ wertet nur aus.
   Bereichen: jedes Jahr mit Spielen, das aktuelle Jahr (vorausgewählt) und
   „Alle Saisons". Nichts Zusätzliches gespeichert; Spiel- und Spieler-Tab
   zeigen weiterhin alles.
+- **Battle Pass 2027 (seit 01.01.2027), ergänzt den Abschnitt „Battle Pass":**
+  `PASS_2026` / `PASS_2027` (`passTrack(season)`). 2027er Belohnungen nur mit
+  Leveln aus 2027. Level-Kosten ab 2027: 150 + 20 × (Level − 1), Level 30 bei
+  12.470 XP (`BP.LEVEL_STEP_2027`, `levelStep(season)`); 2026 bleibt bei 12.
+  Abgestimmt auf die 20 Spiele aus 2026 (ca. 47 Spiele/Jahr).
+  **Stufen:** Feld `from` (Monat 0/3/6/9) und `released()`: Inhalte erscheinen
+  am 1. Januar/April/Juli/Oktober von selbst, vorher „???" / „Kommend". Auch
+  die Patch Notes dafür stehen schon drin und erscheinen an ihrem Datum.
+  **Kapitel:** `CHAPTERS_2027`, 4 × 3 Aufgaben à 100 XP.
+  **Sprichwort-Titel:** `SAYINGS` / `computeSayings`, immer aus den Spielen
+  abgeleitet; nach Korrekturen kann ein Titel wieder wegfallen
+  (`withValidTitles`, nur Anzeige, nichts wird gespeichert).
+  **Bewegte Hintergründe:** Ordner `live/` (mp4 + webp-Standbild, Pixabay),
+  Kartenregen ist reines CSS (`CardRain`).
 - **Battle Pass (Tab „Pass"):** ein Pass pro Saison. XP werden aus den
   Spielen der Saison ABGELEITET (`computeBattlePass`, nie gespeichert):
   10 je Runde, +15 je Rundensieg, +40 gewonnenes Solo, +10 Mut-Bonus für

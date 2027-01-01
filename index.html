@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png" />
 
   <style>
+    :root { color-scheme: dark; }
     /* Ohne dieses Reset zählt Padding bei width:100%-Elementen zur Breite
        dazu und sprengt den Bildschirmrand (z. B. die Zeilen bei "Neue Runde"). */
     *, *::before, *::after {
@@ -591,6 +592,9 @@ const BP = {
   // auch wer nur gut jedes zweite Spiel dabei ist, schafft Level 30 im Jahr.
   LEVEL_BASE: 150,
   LEVEL_STEP: 12,
+  // Ab Saison 2027 steiler (Level 30 bei 12.470 XP): Simulation vom 01.01.2027 mit
+  // allen 20 Spielen aus 2026 (ca. 47 Spiele/Jahr, 11 Runden/Spiel, 4 Solos in 224 Runden).
+  LEVEL_STEP_2027: 20,
   // Aufhol-Bonus auf alle Spiel-XP (nicht auf Aufträge): greift erst, wenn der
   // Saison-Führende START_XP Spiel-XP hat. Unter FULL_RATIO seiner XP steigt der
   // Multiplikator linear bis 1 + MAX (erreicht bei FULL_RATIO − RAMP).
@@ -603,6 +607,8 @@ const BP = {
 };
 
 const fmtMult = m => "×" + String(m).replace(".", ",");
+
+const levelStep = season => season >= 2027 ? BP.LEVEL_STEP_2027 : BP.LEVEL_STEP;
 
 // Battle-Pass-Rechnung für eine ganze Saison (alle Spieler zusammen), weil der
 // Aufhol-Bonus vom Abstand zum jeweils Führenden abhängt. Alles wird aus den
@@ -712,12 +718,13 @@ function makeBattlePassEngine(cfg) {
     });
 
     const leader = leaderXp();
+    const list = cfg.challengesFor(games);
     const out = {};
     Object.keys(st).forEach(pid => {
       const s = st[pid];
       s.c.partners = s.partners.size;
-      const challenges = cfg.CHALLENGES.map(ch => {
-        const value = ch.value(s.c);
+      const challenges = list.map(ch => {
+        const value = ch.value(s.c, pid, fin);
         const done = value >= ch.goal;
         return { ...ch, progress: Math.min(value, ch.goal), done };
       });
@@ -739,11 +746,11 @@ function makeBattlePassEngine(cfg) {
     return out;
   }
 
-  const empty = () => ({
+  const empty = games => ({
     xp: { rounds: 0, roundWins: 0, solos: 0, games: 0, placements: 0, streakBonus: 0, catchUp: 0, challenges: 0 },
     total: 0,
     ...levelFromXp(0),
-    challenges: cfg.CHALLENGES.map(ch => ({ ...ch, progress: 0, done: false })),
+    challenges: cfg.challengesFor(games).map(ch => ({ ...ch, progress: 0, done: false })),
     gamesPlayed: 0,
     roundRun: 0,
     gameRun: 0,
@@ -756,13 +763,13 @@ function makeBattlePassEngine(cfg) {
 }
 
 // Engine erst bei Bedarf bauen (BP_CHALLENGES steht weiter unten)
-let bpEngineCache = null;
-const bpEngine = () => bpEngineCache || (bpEngineCache = makeBattlePassEngine({
+const bpEngines = {};
+const bpEngine = season => bpEngines[season] || (bpEngines[season] = makeBattlePassEngine({
   ...BP,
-  CHALLENGES: BP_CHALLENGES
+  LEVEL_STEP: levelStep(season),
+  challengesFor
 }));
-const xpForNextLevel = level => BP.LEVEL_BASE + BP.LEVEL_STEP * (level - 1);
-const levelFromXp = xp => bpEngine().levelFromXp(xp);
+const xpForNextLevel = (level, season) => BP.LEVEL_BASE + levelStep(season) * (level - 1);
 
 // Aufträge: einmal pro Saison, feste Bonus-XP (ohne Multiplikator).
 const BP_CHALLENGES = [{
@@ -851,17 +858,69 @@ const BP_CHALLENGES = [{
   value: c => c.longestGame
 }];
 
+// ---- Kapitel 2027: je 3 Aufgaben, bringen nur XP ----
+// Gezählt werden Spiele ab Kapitelstart; offen bis zum Jahresende.
+const CHAPTERS_2027 = [
+  { name: "Winter", month: 0 }, { name: "Frühling", month: 3 }, { name: "Sommer", month: 6 }, { name: "Herbst", month: 9 }
+];
+const CHAPTER_XP = 100;
+function chapterStats(pid, games, month) {
+  const c = { games: 0, rounds: 0, wins: 0, run: 0, maxRun: 0, points: 0, big: 0, bestNight: 0, top2: 0, first: 0, partners: new Set(), beaten: 0 };
+  games.filter(g => g.playerIds.includes(pid) && new Date(g.startedAt || g.finishedAt).getMonth() >= month).forEach(g => {
+    const place = gamePlacements(g)[pid], beaten = new Set();
+    let night = 0;
+    c.games += 1;
+    if (place === 1) c.first += 1;
+    if (place <= 2) c.top2 += 1;
+    g.rounds.forEach(r => {
+      const info = analyzeRound(r, g.playerIds), won = info.winners.includes(pid);
+      c.rounds += 1;
+      c.points += Number(r.scores?.[pid]) || 0;
+      if (!won) { c.run = 0; return; }
+      c.wins += 1;
+      night += 1;
+      if ((Number(r.scores?.[pid]) || 0) >= 5) c.big += 1;
+      c.maxRun = Math.max(c.maxRun, ++c.run);
+      if (info.winners.length === 2) c.partners.add(info.winners.find(o => o !== pid));
+      g.playerIds.forEach(o => { if (!info.winners.includes(o)) beaten.add(o); });
+    });
+    c.bestNight = Math.max(c.bestNight, night);
+    c.beaten = Math.max(c.beaten, beaten.size);
+  });
+  return c;
+}
+const CHAPTER_TASKS = [
+  [0, "Auftakt", "Spiele 1 Spiel", 1, c => c.games],
+  [0, "Warmgespielt", "Gewinne 5 Runden", 5, c => c.wins],
+  [0, "Doppelt hält besser", "Gewinne 2 Runden in Folge", 2, c => c.maxRun],
+  [1, "Frischer Wind", "Gewinne mit 3 verschiedenen Partnern", 3, c => c.partners.size],
+  [1, "Dicke Runde", "Gewinne eine Runde mit mindestens 5 Punkten", 1, c => c.big],
+  [1, "Obere Hälfte", "Werde in einem Spiel Erster oder Zweiter", 1, c => c.top2],
+  [2, "Sitzfleisch", "Spiele 20 Runden", 20, c => c.rounds],
+  [2, "Punktesammler", "Sammle 30 Punkte", 30, c => c.points],
+  [2, "Sommersieg", "Gewinne ein Spiel", 1, c => c.first],
+  [3, "Goldener Herbst", "Gewinne 7 Runden an einem Abend", 7, c => c.bestNight],
+  [3, "Herbststurm", "Gewinne 3 Runden in Folge", 3, c => c.maxRun],
+  [3, "Reihum", "Gewinne an einem Abend gegen jeden Mitspieler eine Runde", 3, c => c.beaten]
+].map(([chapter, name, text, goal, pick], i) => ({
+  id: "k27-" + i, chapter, name, text, goal, xp: CHAPTER_XP,
+  value: (_, pid, games) => pick(chapterStats(pid, games, CHAPTERS_2027[chapter].month))
+}));
+// Aufträge einer Saison: Kapitel gibt es nur 2027, ältere Saisons bleiben unverändert
+const challengesFor = games => (games && games.length ? seasonOf(games[0]) : currentSeason()) === 2027 ? [...BP_CHALLENGES, ...CHAPTER_TASKS] : BP_CHALLENGES;
+
 // Battle Pass eines Spielers in einer Saison (games = Spiele dieser Saison).
 // Gerechnet wird immer die ganze Saison (wegen Aufhol-Bonus); das Ergebnis wird
 // pro Spiele-Liste zwischengespeichert, damit die Übersicht nicht 10× rechnet.
 const bpSeasonCache = new WeakMap();
 function computeBattlePass(playerId, games) {
+  const season = games.length ? seasonOf(games[0]) : currentSeason();
   let res = bpSeasonCache.get(games);
   if (!res) {
-    res = bpEngine().computeSeason(games);
+    res = bpEngine(season).computeSeason(games);
     bpSeasonCache.set(games, res);
   }
-  return res[playerId] || bpEngine().empty();
+  return res[playerId] || bpEngine(season).empty(games);
 }
 
 // Höchstes Level, das ein Spieler in irgendeiner Saison erreicht hat
@@ -888,7 +947,14 @@ const grad = (dir, ...stops) => `linear-gradient(${dir} in oklch, ${stops.join("
 // Foto-Hintergründe (vom Nutzer ausgewählt): ins Hochformat gedreht, auf 900 px
 // verkleinert, unten weich in die Grundfarbe `color` auslaufend (liegt in bg/).
 const photo = file => `url("bg/${file}")`;
-const BP_REWARDS = [{
+// Standbild zum Kartenregen (für Kacheln und "Bewegung reduzieren")
+const CARD_RANKS = ["A", "10", "K", "D", "B", "9"];
+const CARD_STILL = (() => {
+  const spots = [[60, 70, -20, .8], [200, 40, 25, .6], [310, 130, -12, 1], [130, 200, 38, 1.1], [255, 290, -34, .9], [50, 330, 14, 1.2], [330, 420, 28, .8], [170, 440, -16, 1], [70, 560, 40, .8], [280, 600, -24, 1.2]];
+  const cards = spots.map(([x, y, a, s], i) => `<g transform="translate(${x} ${y}) rotate(${a}) scale(${s})"><rect x="-32" y="-46" width="64" height="92" rx="6" fill="#f6f1e4"/><text text-anchor="middle" y="15" font-size="44" font-family="Georgia,serif" fill="${i % 4 > 1 ? "#b3202c" : "#1b1b1f"}">${"♣♠♥♦"[i % 4]}</text></g>`).join("");
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 690" width="390" height="690"><defs><radialGradient id="g" cx=".5" cy=".15" r=".95"><stop offset="0" stop-color="#3b8a58"/><stop offset=".55" stop-color="#0c3321"/><stop offset="1" stop-color="#04150d"/></radialGradient></defs><rect width="390" height="690" fill="url(#g)"/>${cards}</svg>`)}")`;
+})();
+const PASS_2026 = [{
   level: 1,
   type: "title",
   id: "t-neuling",
@@ -1114,6 +1180,167 @@ const BP_REWARDS = [{
   photo: true,
   image: photo("violett.webp")
 }];
+// ---- Stufen 2027: neue Inhalte erscheinen am 1. Januar, April, Juli, Oktober ----
+// Alles steckt schon in der App und wird am Stichtag von selbst sichtbar.
+// `from` = Monat der Veröffentlichung; bis dahin zeigt die App nur "???".
+const RELEASE_MONTHS = [0, 3, 6, 9];
+const MONTH_NAMES = { 0: "Januar", 3: "April", 6: "Juli", 9: "Oktober" };
+const released = (from, data) => !from || new Date(2027, from, 1) <= (new Date());
+
+// ---- Battle Pass 2027 ----
+// `season`: nur mit dem Level DIESER Saison freischaltbar (alte Level zählen nicht).
+// `live`: bewegter Hintergrund (Standbild + Video in live/, Kartenregen = CSS).
+const PASS_2027 = [
+  { level: 2, type: "title", id: "t27-trumpf", name: "Trumpfsammler" },
+  { level: 3, type: "emblem", id: "e27-bier", name: "Bier", symbol: "🍺" },
+  { level: 5, type: "banner", id: "b27-karten", name: "Kartenregen", color: "#04150d", live: "karten" },
+  { level: 7, type: "frame", id: "f27-holz", name: "Holz", ring: "repeating-conic-gradient(#5b3718 0deg, #8f5d2e 9deg, #6f431f 15deg, #a8743f 24deg, #5b3718 36deg)" },
+  { level: 9, type: "title", id: "t27-stichdieb", name: "Stichdieb" },
+  { level: 10, type: "banner", id: "b27-sterne", name: "Sternenmeer", color: "#05070f", live: "sterne" },
+  { level: 12, type: "emblem", id: "e27-wuerfel", name: "Würfel", symbol: "🎲" },
+  { level: 13, type: "title", id: "t27-null", name: "Nullnummer" },
+  { level: 15, type: "banner", id: "b27-rauch", name: "Farbrauch", color: "#0b0d1c", live: "rauch" },
+  { level: 17, type: "frame", id: "f27-eis", name: "Eis", ring: "conic-gradient(#e9fbff, #7fcdf0, #ffffff, #4a9bd1, #d8f5ff, #7fcdf0, #ffffff, #5fb2e0, #e9fbff)", spin: 14, glow: "0 0 10px rgb(150 220 255 / 0.65)" },
+  { level: 18, type: "emblem", id: "e27-schwein", name: "Schwein", symbol: "🐷" },
+  { level: 20, type: "banner", id: "b27-polarlicht", name: "Polarlicht", color: "#052a3a", live: "polarlicht" },
+  { level: 21, type: "title", id: "t27-hochzeit", name: "Hochzeiter" },
+  { level: 23, type: "frame", id: "f27-neon", name: "Neon", ring: "conic-gradient(#ff2fd0, #7a3cff, #19e6ff, #7a3cff, #ff2fd0)", spin: 4, glow: "0 0 12px rgb(200 70 255 / 0.8)" },
+  { level: 25, type: "banner", id: "b27-feuer", name: "Flüssiges Feuer", color: "#1a0703", live: "tinte" },
+  { level: 26, type: "emblem", id: "e27-feuer", name: "Flamme", symbol: "🔥" },
+  { level: 28, type: "frame", id: "f27-feuer", name: "Feuer", ring: "conic-gradient(#ffdf6b, #ff8a1c, #d8220e, #ff8a1c, #ffe98f, #ff6a10, #b81408, #ff9a2a, #ffdf6b)", spin: 2.4, glow: "0 0 13px rgb(255 110 20 / 0.85)" },
+  { level: 29, type: "title", id: "t27-stich", name: "Letzter Stich" },
+  { level: 30, type: "banner", id: "b27-goldstaub", name: "Goldstaub", color: "#120b03", live: "goldstaub" }
+].map(r => ({
+  ...r,
+  season: 2027,
+  from: r.level <= 15 ? 0 : r.level <= 22 ? 3 : 6, // erscheint in Monat (0 = Januar)
+  ...(r.live ? { photo: true, image: r.live === "karten" ? CARD_STILL : `url("live/${r.live}.webp")` } : {})
+}));
+
+// ---- Sprichwort-Titel ----
+// Freigeschaltet durch Ereignisse in den Spielen ab Saison 2027 (siehe
+// computeSayings). Nichts davon wird gespeichert: Wird ein Spiel korrigiert
+// oder gelöscht, ergeben sich die Titel automatisch neu.
+const SAYINGS_FROM = 2027;
+const SAYING_FROM = { federn: 3, schmied: 3, pferd: 3, hase: 6, hochmut: 6, kleinvieh: 6, dritter: 9, glueck: 9, bellen: 9 }; // übrige: Januar
+const SAYINGS = [
+  ["bauer", "Dümmster Bauer", "Die dümmsten Bauern ernten die dicksten Kartoffeln", "Gewinne die punktreichste Runde des Abends und werde trotzdem Letzter"],
+  ["dritter", "Lachender Dritter", "Wenn zwei sich streiten, freut sich der Dritte", "Geh als Dritter in die letzte Runde, die Top 2 verlieren sie und du gewinnst das Spiel"],
+  ["koenig", "Einäugiger König", "Unter den Blinden ist der Einäugige König", "Gewinne eine Runde und bekomme dafür 0 Punkte"],
+  ["hund", "Vom Hund gebissen", "Den Letzten beißen die Hunde", "Verliere 5 Runden in Folge"],
+  ["hase", "Hasenzähler", "Am Ende der Jagd werden die Hasen gezählt", "Sei zur Halbzeit Letzter und gewinne das Spiel noch"],
+  ["federn", "Fremde Federn", "Sich mit fremden Federn schmücken", "Gewinne an einem Abend mindestens 3 Runden, alle mit demselben Partner"],
+  ["schmied", "Des Glückes Schmied", "Jeder ist seines Glückes Schmied", "Gewinne 5 Runden in Folge"],
+  ["huhn", "Blindes Huhn", "Auch ein blindes Huhn findet mal ein Korn", "Gewinne nach mindestens 5 Niederlagen in Folge wieder eine Runde"],
+  ["hochmut", "Hochmut", "Hochmut kommt vor dem Fall", "Führe zur Halbzeit und werde am Ende Letzter"],
+  ["pferd", "Ein gutes Pferd", "Ein gutes Pferd springt nur so hoch, wie es muss", "Gewinne ein Spiel mit genau 1 Punkt Vorsprung"],
+  ["kleinvieh", "Kleinvieh", "Kleinvieh macht auch Mist", "Gewinne ein Spiel, aber nicht die punktreichste Runde"],
+  ["bellen", "Bellender Hund", "Hunde, die bellen, beißen nicht", "Verliere dein erstes Solo"],
+  ["glueck", "Glück im Spiel", "Glück im Spiel, Pech in der Liebe", "Gewinne 3 eigene Spiele in Folge"],
+  ["vogel", "Früher Vogel", "Der frühe Vogel fängt den Wurm", "Gewinne die ersten 3 Runden eines Abends"]
+].map(([key, name, proverb, text]) => ({ type: "title", id: "s-" + key, saying: key, from: SAYING_FROM[key] || 0, name, proverb, text }));
+const BP_REWARDS = [...PASS_2026, ...PASS_2027, ...SAYINGS];
+
+// Belohnungsleiste einer Saison (ohne eigenen Pass: die Belohnungen von 2026)
+const passTrack = season => season === 2027 ? PASS_2027 : PASS_2026;
+
+// Ereignisse je Spieler: { spielerId: { bauer: Zeitpunkt, ... } } (erstes Mal)
+function computeSayings(games) {
+  const fin = games.filter(g => g.status === "finished" && seasonOf(g) >= SAYINGS_FROM && g.rounds.length > 0)
+    .sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+  const out = {}, run = {};
+  fin.forEach(game => {
+    const ids = game.playerIds, n = game.rounds.length;
+    const pts = (r, id) => Number(r.scores?.[id]) || 0;
+    const sumUntil = k => {
+      const t = {};
+      ids.forEach(id => (t[id] = game.rounds.slice(0, k).reduce((s, r) => s + pts(r, id), 0)));
+      return t;
+    };
+    const end = sumUntil(n), half = n >= 4 ? sumUntil(Math.floor(n / 2)) : null, before = sumUntil(n - 1);
+    const max = t => Math.max(...ids.map(id => t[id]));
+    const min = t => Math.min(...ids.map(id => t[id]));
+    const info = game.rounds.map(r => analyzeRound(r, ids));
+    const value = game.rounds.map((r, i) => Math.max(0, ...info[i].winners.map(id => pts(r, id))));
+    const top = Math.max(...value);
+    ids.forEach(id => {
+      const mine = out[id] || (out[id] = {});
+      const earn = key => { if (!mine[key]) mine[key] = game.finishedAt || game.startedAt || 1; };
+      const s = run[id] || (run[id] = { won: 0, lost: 0, games: 0, soloWon: 0, soloLost: 0 });
+      const others = ids.filter(o => o !== id);
+      const won = info.map(x => x.winners.includes(id));
+      won.forEach((w, i) => {
+        if (w) {
+          if (s.lost >= 5) earn("huhn");
+          s.won += 1;
+          s.lost = 0;
+          if (s.won >= 5) earn("schmied");
+          if (pts(game.rounds[i], id) === 0) earn("koenig");
+        } else {
+          s.lost += 1;
+          s.won = 0;
+          if (s.lost >= 5) earn("hund");
+        }
+        if (info[i].isSolo && info[i].soloPlayerId === id) {
+          if (w) s.soloWon += 1;else s.soloLost += 1;
+          if (s.soloLost === 1 && s.soloWon === 0) earn("bellen");
+        }
+      });
+      const first = end[id] === max(end), spread = max(end) > min(end);
+      const last = spread && end[id] === min(end);
+      const wonTop = top > 0 && won.some((w, i) => w && value[i] === top);
+      if (last && wonTop) earn("bauer");
+      if (first && spread && top > 0 && !wonTop) earn("kleinvieh");
+      if (half && max(half) > min(half)) {
+        if (first && spread && half[id] === min(half)) earn("hase");
+        if (last && half[id] === max(half)) earn("hochmut");
+      }
+      const second = Math.max(...others.map(o => end[o]));
+      if (end[id] - second === 1) earn("pferd");
+      const ahead = others.filter(o => before[o] > before[id]);
+      if (n >= 2 && ahead.length === 2 && end[id] > second && ahead.every(o => !info[n - 1].winners.includes(o))) earn("dritter");
+      const winRounds = info.filter((x, i) => won[i]);
+      const partners = new Set(winRounds.map(x => x.winners.length === 2 ? x.winners.find(o => o !== id) : "solo"));
+      if (winRounds.length >= 3 && partners.size === 1 && !partners.has("solo")) earn("federn");
+      if (n >= 3 && won[0] && won[1] && won[2]) earn("vogel");
+      s.games = first ? s.games + 1 : 0;
+      if (s.games >= 3) earn("glueck");
+    });
+  });
+  return out;
+}
+const sayingsCache = new WeakMap();
+function sayingsOf(playerId, data) {
+  let all = sayingsCache.get(data.games);
+  if (!all) sayingsCache.set(data.games, all = computeSayings(data.games));
+  return all[playerId] || {};
+}
+
+// Liefert die Prüfung "ist diese Belohnung für den Spieler frei?"
+function unlockCheck(playerId, data) {
+  const best = bestLevelEver(playerId, data), levels = {}, said = sayingsOf(playerId, data);
+  const levelIn = s => levels[s] || (levels[s] = computeBattlePass(playerId, filterSeason(data, s).games).level);
+  return r => !released(r.from, data) ? false : r.saying ? !!said[r.saying] : r.level <= (r.season ? levelIn(r.season) : best);
+}
+
+// Für die Anzeige: Ausrüstung weglassen, die noch nicht erschienen ist, und
+// Sprichwort-Titel, die (z. B. nach der Korrektur eines Spiels) nicht mehr
+// verdient sind. Gespeichert bleibt die Wahl.
+function withValidTitles(data) {
+  const ok = (p, id) => {
+    const r = rewardById(id);
+    return !r || released(r.from, data) && (!r.saying || !!sayingsOf(p.id, data)[r.saying]);
+  };
+  let changed = false;
+  const players = data.players.map(p => {
+    const bad = Object.entries(p.cosmetics || {}).filter(([, id]) => id && !ok(p, id));
+    if (!bad.length) return p;
+    changed = true;
+    return { ...p, cosmetics: { ...p.cosmetics, ...Object.fromEntries(bad.map(([type]) => [type, null])) } };
+  });
+  return changed ? { ...data, players } : data;
+}
+
 const BP_TYPES = {
   banner: "Profilhintergrund",
   frame: "Rahmen",
@@ -1160,6 +1387,7 @@ function PlayerAvatar({
       inset: 0,
       borderRadius: "50%",
       background: frame.ring,
+      boxShadow: frame.glow,
       animationDuration: frame.spin ? `${frame.spin}s` : undefined
     }
   }), /*#__PURE__*/React.createElement("div", {
@@ -1328,7 +1556,7 @@ function BattlePassView({
       name: "chevronRight",
       size: 18
     })));
-  }), /*#__PURE__*/React.createElement(XpRules, null));
+  }), /*#__PURE__*/React.createElement(XpRules, { season }));
 }
 function LevelBadge({
   bp,
@@ -1361,15 +1589,17 @@ function BattlePassDetail({
     window.scrollTo(0, 0);
   }, [player.id]);
   const best = bestLevelEver(player.id, data);
+  const isUnlocked = unlockCheck(player.id, data);
+  const track = passTrack(season);
   const [preview, setPreview] = useState(null); // Belohnung in der Vorschau
   const boosted = bp.roundMultiplier > 1 || bp.gameMultiplier > 1 || bp.catchUpMultiplier > 1;
   const title = equipped(player, "title");
   const banner = equipped(player, "banner");
   const trackRef = useRef(null);
-  const nextIdx = BP_REWARDS.findIndex(r => r.level > bp.level);
-  const nextReward = nextIdx >= 0 ? BP_REWARDS[nextIdx] : null;
+  const nextIdx = track.findIndex(r => r.level > bp.level);
+  const nextReward = nextIdx >= 0 ? track[nextIdx] : null;
   // In der Leiste markiert: die nächste Belohnung (oder die letzte, wenn alles erreicht ist)
-  const markIdx = nextIdx >= 0 ? nextIdx : BP_REWARDS.length - 1;
+  const markIdx = nextIdx >= 0 ? nextIdx : track.length - 1;
 
   // Pass-Leiste so scrollen, dass das aktuelle Level sichtbar ist (nur waagerecht)
   useEffect(() => {
@@ -1439,7 +1669,7 @@ function BattlePassDetail({
     style: S.bpHeroMeta
   }, /*#__PURE__*/React.createElement("span", null, bp.into.toLocaleString("de-DE"), " / ", bp.needed.toLocaleString("de-DE"), " XP", bp.level < BP.MAX_LEVEL ? ` bis Level ${bp.level + 1}` : " bis zum nächsten Prestige-Stern"), /*#__PURE__*/React.createElement("span", null, bp.total.toLocaleString("de-DE"), " XP gesamt")), nextReward && /*#__PURE__*/React.createElement("div", {
     style: S.bpNext
-  }, "Nächste Belohnung auf Level ", nextReward.level, ": ", BP_TYPES[nextReward.type], " „", nextReward.name, "\"")), /*#__PURE__*/React.createElement("div", {
+  }, ...(released(nextReward.from, data) ? ["Nächste Belohnung auf Level ", nextReward.level, ": ", BP_TYPES[nextReward.type], " „", nextReward.name, "\""] : ["Nächste Belohnung auf Level ", nextReward.level, ": ??? – ab 1. ", MONTH_NAMES[nextReward.from]]))), /*#__PURE__*/React.createElement("div", {
     style: S.statGroupLabel
   }, "Aktiver Bonus"), /*#__PURE__*/React.createElement("div", {
     className: "doko-card",
@@ -1492,9 +1722,10 @@ function BattlePassDetail({
   }, "Belohnungen"), /*#__PURE__*/React.createElement("div", {
     ref: trackRef,
     style: S.bpTrack
-  }, BP_REWARDS.map((r, idx) => {
-    const unlocked = r.level <= best;
+  }, track.map((r, idx) => {
+    const unlocked = isUnlocked(r);
     const current = idx === markIdx;
+    if (!released(r.from, data)) return React.createElement(SecretTile, { key: r.id, r, current });
     return /*#__PURE__*/React.createElement("div", {
       key: r.id,
       "data-current": current ? "true" : undefined,
@@ -1532,7 +1763,7 @@ function BattlePassDetail({
       marginTop: 8,
       marginBottom: 0
     }
-  }, "Antippen f\xFCr eine Vorschau \u2013 auch bei Belohnungen, die noch gesperrt sind."), best > bp.level && /*#__PURE__*/React.createElement("p", {
+  }, "Antippen f\xFCr eine Vorschau \u2013 auch bei Belohnungen, die noch gesperrt sind."), season !== 2027 && best > bp.level && /*#__PURE__*/React.createElement("p", {
     style: {
       ...S.hint,
       marginTop: 8
@@ -1543,7 +1774,7 @@ function BattlePassDetail({
     className: "doko-card",
     style: S.bpLocker
   }, Object.keys(BP_TYPES).map(type => {
-    const items = BP_REWARDS.filter(r => r.type === type && r.level <= best);
+    const items = BP_REWARDS.filter(r => r.type === type && isUnlocked(r)).reverse();
     const current = player.cosmetics?.[type] || null;
     return /*#__PURE__*/React.createElement("div", {
       key: type,
@@ -1566,12 +1797,12 @@ function BattlePassDetail({
     })), items.length === 0 && /*#__PURE__*/React.createElement("span", {
       style: S.bpLockerEmpty
     }, "noch nichts freigeschaltet")));
-  })), /*#__PURE__*/React.createElement("div", {
+  })), /*#__PURE__*/React.createElement(SayingList, { player, data, equip }), React.createElement(ChapterList, { bp, data }), React.createElement("div", {
     style: S.statGroupLabel
   }, "Aufträge"), /*#__PURE__*/React.createElement("div", {
     className: "doko-card",
     style: S.standingCard
-  }, bp.challenges.map((ch, i) => /*#__PURE__*/React.createElement("div", {
+  }, bp.challenges.filter(ch => ch.chapter === undefined).map((ch, i) => /*#__PURE__*/React.createElement("div", {
     key: ch.id,
     style: {
       ...S.bpChallenge,
@@ -1648,18 +1879,19 @@ function BattlePassDetail({
     }
   }, "Gesamt"), /*#__PURE__*/React.createElement("span", {
     style: S.bpXpValue
-  }, bp.total.toLocaleString("de-DE"), " XP"))), /*#__PURE__*/React.createElement(XpRules, null), preview && /*#__PURE__*/React.createElement(RewardPreview, {
+  }, bp.total.toLocaleString("de-DE"), " XP"))), /*#__PURE__*/React.createElement(XpRules, { season }), preview && /*#__PURE__*/React.createElement(RewardPreview, {
     reward: preview,
     player: player,
     bp: bp,
-    best: best,
+    season: season,
+    unlocked: isUnlocked(preview),
     onClose: () => setPreview(null),
     onEquip: equip
   }));
 }
 
 // Aufklappbare Erklärung der Regeln
-function XpRules() {
+function XpRules({ season }) {
   const [open, setOpen] = useState(false);
   return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1700,7 +1932,7 @@ function XpRules() {
     style: {
       color: C.text
     }
-  }, "Level:"), " Level 1 → 2 kostet ", BP.LEVEL_BASE, " XP, jedes weitere ", BP.LEVEL_STEP, " XP mehr. Nach Level", " ", BP.MAX_LEVEL, " gibt es je ", BP.PRESTIGE_XP.toLocaleString("de-DE"), " XP einen Prestige-Stern."), /*#__PURE__*/React.createElement("p", {
+  }, "Level:"), " Level 1 → 2 kostet ", BP.LEVEL_BASE, " XP, jedes weitere ", levelStep(season), " XP mehr. Nach Level", " ", BP.MAX_LEVEL, " gibt es je ", BP.PRESTIGE_XP.toLocaleString("de-DE"), " XP einen Prestige-Stern."), /*#__PURE__*/React.createElement("p", {
     style: {
       margin: "0 0 8px"
     }
@@ -1728,6 +1960,7 @@ function XpRules() {
 // ============================================================
 function backdropStyle(reward) {
   if (!reward) return {};
+  if (reward.live) return { backgroundColor: reward.color }; // zeichnet LiveBackdrop
   return {
     backgroundColor: reward.color,
     // Fotos sind heller und unruhiger als die Verläufe -> von oben an leicht abdunkeln
@@ -1740,6 +1973,153 @@ function backdropStyle(reward) {
     } : {})
   };
 }
+// ============================================================
+// Bewegte Profilhintergründe (Belohnungen mit `live`)
+// Darunter liegt immer das Standbild: sichtbar, bis das Video läuft, und
+// wenn das Handy Bewegung oder Autoplay abgeschaltet hat.
+// ============================================================
+const LIVE_CSS = `
+  .live-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: -1; }
+  .live-page { overflow: visible; clip-path: inset(0); }
+  .live-page > .live-stage { position: fixed; inset: 0; max-width: 640px; margin: 0 auto; }
+  .live-stage { position: absolute; inset: 0; overflow: hidden; background-size: cover; background-position: center; }
+  .live-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .4s; }
+  .live-stage video.on { opacity: 1; }
+  .live-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgb(20 26 36 / .3), rgb(20 26 36 / .48) 45%, rgb(20 26 36 / .6)); }
+  main[data-backdrop] > section > p, main[data-backdrop] > section > div:not(.doko-card) { color: #e8edf2 !important; }
+  .cards { position: absolute; inset: 0; perspective: 700px; background: radial-gradient(ellipse 80% 70% at 50% 0, rgb(255 214 140 / .38), transparent 70%), radial-gradient(ellipse at 50% 20%, #1f6a45, #0c3321 60%, #04150d); }
+  .cards .fall { position: absolute; top: -110px; transform-style: preserve-3d; animation: card-fall linear infinite; }
+  .cards .spin { position: relative; width: 54px; height: 78px; transform-style: preserve-3d; animation: card-spin linear infinite; }
+  .cards .face { position: absolute; inset: 0; border-radius: 5px; backface-visibility: hidden; -webkit-backface-visibility: hidden; box-shadow: 0 0 1px rgb(0 0 0 / .6); text-shadow: none; }
+  .cards .front { background: linear-gradient(135deg, #fffdf7, #e6e0d2); font-family: Georgia, serif; font-weight: 700; }
+  .cards .front em { position: absolute; left: 4px; top: 4px; font-style: normal; font-size: 13px; line-height: 13px; text-align: center; white-space: pre; }
+  .cards .front em + em { left: auto; top: auto; right: 4px; bottom: 4px; transform: rotate(180deg); }
+  .cards .front strong { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; }
+  .cards .back { transform: rotateY(180deg); background: repeating-linear-gradient(45deg, #8d1f2a 0 3px, #6d1420 3px 6px); border: 3px solid #f4efe3; }
+  @keyframes card-fall { to { transform: translate3d(var(--dx), calc(100vh + 240px), 0); } }
+  @keyframes card-spin { from { transform: rotate3d(var(--ax), 0deg); } to { transform: rotate3d(var(--ax), 360deg); } }
+`;
+function CardRain() {
+  const h = React.createElement;
+  const cards = useMemo(() => {
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    return Array.from({ length: 18 }, (_, n) => {
+      const depth = n / 17, dur = 17 - depth * 8;
+      return {
+        suit: "♣♠♥♦"[n % 4], rank: CARD_RANKS[n % 6],
+        fall: { left: `${n * 37 % 92}%`, "--dx": `${rnd(-40, 40)}px`, animationDuration: `${dur}s`, animationDelay: `-${rnd(0, dur)}s`, filter: `blur(${depth < 0.35 ? 1.6 : depth > 0.95 ? 2 : 0}px) brightness(${0.55 + depth * 0.45})` },
+        scale: { transform: `scale(${0.55 + depth * 0.6})`, transformStyle: "preserve-3d" },
+        spin: { "--ax": `${rnd(0.3, 1)},${rnd(0.3, 1)},${rnd(-0.5, 0.5)}`, animationDuration: `${rnd(4, 8)}s`, animationDelay: `-${rnd(0, 8)}s` }
+      };
+    });
+  }, []);
+  return h("div", { className: "cards" }, cards.map((c, i) => h("div", { key: i, className: "fall", style: c.fall },
+    h("div", { style: c.scale }, h("div", { className: "spin", style: c.spin },
+      h("div", { className: "face front", style: { color: "♥♦".includes(c.suit) ? "#b3202c" : "#1b1b1f" } },
+        h("em", null, `${c.rank}\n${c.suit}`), h("em", null, `${c.rank}\n${c.suit}`), h("strong", null, c.suit)),
+      h("div", { className: "face back" }))))));
+}
+// Jedes Video wird höchstens einmal geladen und dann aus dem Speicher gespielt
+const liveVideoCache = {};
+const liveVideoUrl = name => liveVideoCache[name] || (liveVideoCache[name] = fetch(`live/${name}.mp4`)
+  .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.blob(); })
+  .then(b => URL.createObjectURL(new Blob([b], { type: "video/mp4" })))
+  .catch(() => `live/${name}.mp4`));
+function LiveVideo({ name }) {
+  const ref = useRef(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const v = ref.current;
+    let alive = true;
+    const play = () => { if (alive && v.src && v.paused) v.play().catch(() => {}); };
+    v.muted = true;
+    v.setAttribute("muted", "");
+    liveVideoUrl(name).then(url => { if (alive) { v.src = url; play(); } });
+    // Blockiert das Handy den Autostart: beim ersten Antippen starten
+    const events = ["touchend", "click", "visibilitychange"];
+    events.forEach(e => document.addEventListener(e, play));
+    return () => {
+      alive = false;
+      events.forEach(e => document.removeEventListener(e, play));
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    };
+  }, [name]);
+  return React.createElement("video", { ref, className: on ? "on" : undefined, loop: true, playsInline: true, preload: "auto", onPlaying: () => setOn(true) });
+}
+function LiveBackdrop({ reward, page }) {
+  const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return React.createElement("div", { className: page ? "live-layer live-page" : "live-layer", "aria-hidden": true },
+    React.createElement("div", { className: "live-stage", style: { backgroundColor: reward.color, backgroundImage: reward.image } },
+      !calm && (reward.live === "karten" ? React.createElement(CardRain) : React.createElement(LiveVideo, { key: reward.live, name: reward.live })),
+      React.createElement("div", { className: "live-shade" })));
+}
+
+// ---------- Kapitel und Sprichwort-Titel auf der Pass-Seite ----------
+function PassTask({ ch, first }) {
+  const h = React.createElement;
+  return h("div", { style: { ...S.bpChallenge, ...(first ? { borderTop: "none" } : {}) } },
+    h("span", { style: { ...S.bpCheck, ...(ch.done ? S.bpCheckDone : {}) } }, ch.done && h(Icon, { name: "check", size: 14, stroke: 3, color: "#fff" })),
+    h("div", { style: { flex: 1, minWidth: 0 } },
+      h("div", { style: S.bpChallengeName }, ch.name),
+      h("div", { style: S.bpChallengeText }, ch.text),
+      !ch.done && ch.goal > 1 && h("div", { style: { ...S.bpBar, height: 5, marginTop: 6 } }, h("div", { style: { ...S.bpBarFill, width: `${ch.progress / ch.goal * 100}%` } }))),
+    h("div", { style: S.bpChallengeXp }, h("div", null, "+", ch.xp),
+      !ch.done && ch.goal > 1 && h("div", { style: S.bpChallengeProgress }, ch.progress, "/", ch.goal)));
+}
+function ChapterList({ bp, data }) {
+  const h = React.createElement;
+  const tasks = bp.challenges.filter(ch => ch.chapter !== undefined);
+  if (!tasks.length) return null;
+  return h(React.Fragment, null,
+    h("div", { style: S.statGroupLabel }, "Kapitel"),
+    h("p", { style: { ...S.hint, marginTop: -4 } }, "Alle drei Monate kommen drei neue Aufgaben dazu. Alle bleiben bis Jahresende offen."),
+    CHAPTERS_2027.map((c, i) => {
+      const locked = !released(c.month, data);
+      const mine = tasks.filter(t => t.chapter === i), done = mine.filter(t => t.done).length;
+      return h("div", { key: c.name, className: "doko-card", style: { ...S.standingCard, marginBottom: 10 } },
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontWeight: 700, fontSize: 15, marginBottom: 4, opacity: locked ? 0.7 : 1 } },
+          h("span", null, `${i + 1}. ${c.name}`),
+          h("span", { style: { fontSize: 12.5, color: done === 3 ? C.green : C.textDim } }, locked ? `ab 1. ${MONTH_NAMES[c.month]}` : `${done} von 3`)),
+        locked ? h("div", { style: { ...S.bpChallengeText, letterSpacing: 2 } }, "??? · ??? · ???") : mine.map((t, k) => h(PassTask, { key: t.id, ch: t, first: k === 0 })));
+    }));
+}
+function SayingList({ player, data, equip }) {
+  const h = React.createElement;
+  const said = sayingsOf(player.id, data);
+  const list = SAYINGS.filter(r => released(r.from, data));
+  const count = list.filter(r => said[r.saying]).length;
+  const coming = RELEASE_MONTHS.filter(m => !released(m, data)).map(m => [m, SAYINGS.filter(r => r.from === m).length]);
+  return h(React.Fragment, null,
+    h("div", { style: S.statGroupLabel }, `Sprichwort-Titel · ${count} von ${list.length}`),
+    h("p", { style: { ...S.hint, marginTop: -4 } }, `Gibt es unabhängig vom Level. Es zählen alle Spiele ab ${SAYINGS_FROM}. Freigeschaltete Titel antippen zum Tragen.`),
+    h("div", { className: "doko-card", style: S.standingCard }, list.map((r, i) => {
+      const at = said[r.saying], open = !!at, active = player.cosmetics?.title === r.id;
+      return h("button", {
+        key: r.id, disabled: !open, "aria-pressed": active, onClick: () => equip("title", active ? null : r.id),
+        style: { ...S.bpChallenge, ...(i === 0 ? { borderTop: "none" } : {}), width: "100%", background: "none", borderLeft: 0, borderRight: 0, borderBottom: 0, color: "inherit", font: "inherit", textAlign: "left", cursor: open ? "pointer" : "default" }
+      },
+        h("span", { style: { ...S.bpCheck, ...(at ? S.bpCheckDone : {}) } }, at ? h(Icon, { name: "check", size: 14, stroke: 3, color: "#fff" }) : h(Icon, { name: "lock", size: 12, stroke: 2.4, color: C.textDim })),
+        h("div", { style: { flex: 1, minWidth: 0, opacity: open ? 1 : 0.75 } },
+          h("div", { style: { ...S.bpChallengeName, color: open ? C.accent : C.text } }, r.name),
+          h("div", { style: { fontSize: 12.5, fontStyle: "italic", color: C.text, margin: "1px 0 2px" } }, `„${r.proverb}“`),
+          h("div", { style: S.bpChallengeText }, r.text, at ? ` · zuerst am ${formatDate(at)}` : "")),
+        active && h("span", { style: { ...S.pill, ...S.pillOk, alignSelf: "center" } }, "getragen"));
+    }), coming.map(([m, n]) => h("div", { key: m, style: { ...S.bpChallenge, alignItems: "center" } },
+      h("span", { style: S.bpCheck }, h(Icon, { name: "lock", size: 12, stroke: 2.4, color: C.textDim })),
+      h("div", { style: { flex: 1, letterSpacing: 2, color: C.textDim } }, "???"),
+      h("div", { style: S.bpChallengeText }, `${n} neue Titel ab 1. ${MONTH_NAMES[m]}`)))));
+}
+// Noch nicht erschienene Belohnung in der Leiste
+function SecretTile({ r, current }) {
+  return React.createElement("div", { "data-current": current ? "true" : undefined, className: "doko-card", style: { ...S.bpTile, ...(current ? S.bpTileCurrent : {}), opacity: 0.75 } },
+    React.createElement("div", { style: S.bpTileLevel }, React.createElement("span", null, "Lv ", r.level), React.createElement(Icon, { name: "lock", size: 13, stroke: 2.4, color: C.textDim })),
+    React.createElement("div", { style: { ...S.bpTileSwatch, fontSize: 24, fontWeight: 800, color: C.textDim } }, "???"),
+    React.createElement("div", { style: S.bpTileName }, "Kommend"),
+    React.createElement("div", { style: S.bpTileType }, `ab 1. ${MONTH_NAMES[r.from]}`));
+}
+
 function useBackdrop(setBackdrop, reward) {
   const id = reward ? reward.id : null;
   // useLayoutEffect: beim Verlassen der Seite verschwindet der Hintergrund
@@ -1808,16 +2188,17 @@ function VictoryHero({
 // ============================================================
 
 // XP, die man für ein Level insgesamt braucht (ab 0 XP)
-const xpTotalForLevel = level => {
+const xpTotalForLevel = (level, season) => {
   let sum = 0;
-  for (let l = 1; l < level; l++) sum += xpForNextLevel(l);
+  for (let l = 1; l < level; l++) sum += xpForNextLevel(l, season);
   return sum;
 };
 function RewardPreview({
   reward,
   player,
   bp,
-  best,
+  season,
+  unlocked,
   onClose,
   onEquip
 }) {
@@ -1830,9 +2211,8 @@ function RewardPreview({
   };
   const banner = equipped(preview, "banner");
   const title = equipped(preview, "title");
-  const unlocked = reward.level <= best;
   const isEquipped = player.cosmetics?.[reward.type] === reward.id;
-  const missing = Math.max(0, xpTotalForLevel(reward.level) - bp.total);
+  const missing = Math.max(0, xpTotalForLevel(reward.level, season) - bp.total);
   const tileShadow = banner ? {
     boxShadow: "0 10px 26px rgb(0 0 0 / 0.45), 0 3px 8px rgb(0 0 0 / 0.3)"
   } : {};
@@ -1847,9 +2227,12 @@ function RewardPreview({
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       ...S.previewStage,
+      isolation: "isolate",
       ...(banner ? bgStyle(banner) : {})
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, banner?.live && React.createElement(LiveBackdrop, {
+    reward: banner
+  }), /*#__PURE__*/React.createElement("div", {
     style: S.previewBadge
   }, "Vorschau"), /*#__PURE__*/React.createElement(PlayerAvatar, {
     player: preview,
@@ -2000,7 +2383,9 @@ function App() {
   const [season, setSeason] = useState(currentSeason);
   // Profilhintergrund der gerade angezeigten Spieler-/Siegesseite (Item-ID)
   const [backdrop, setBackdrop] = useState(null);
-  const seasonData = useMemo(() => filterSeason(data, season), [data, season]);
+  // Anzeige-Fassung: nicht mehr verdiente Sprichwort-Titel ausgeblendet
+  const shown = useMemo(() => withValidTitles(data), [data]);
+  const seasonData = useMemo(() => filterSeason(shown, season), [shown, season]);
   // Der Battle Pass gilt immer für eine einzelne Saison
   const passSeason = season === "all" ? currentSeason() : season;
 
@@ -2082,6 +2467,7 @@ function App() {
           box-shadow: none;
         }
         button::-moz-focus-inner { border: 0; }
+        ${LIVE_CSS}
         @keyframes doko-spin { to { transform: rotate(360deg); } }
         main[data-backdrop] .doko-card {
           box-shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 3px 8px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07);
@@ -2096,10 +2482,15 @@ function App() {
     "data-backdrop": backdrop ? "true" : undefined,
     style: {
       ...S.main,
+      position: "relative",
+      isolation: "isolate",
       ...backdropStyle(rewardById(backdrop))
     }
-  }, tab === "spiel" && /*#__PURE__*/React.createElement(GameTab, {
-    data: data,
+  }, rewardById(backdrop)?.live && React.createElement(LiveBackdrop, {
+    reward: rewardById(backdrop),
+    page: true
+  }), tab === "spiel" && /*#__PURE__*/React.createElement(GameTab, {
+    data: shown,
     update: update,
     confirm: confirm,
     setBackdrop: setBackdrop
@@ -2124,7 +2515,7 @@ function App() {
     allowAll: false
   }), /*#__PURE__*/React.createElement(BattlePassView, {
     key: passSeason,
-    data: data,
+    data: shown,
     season: passSeason,
     update: update,
     setBackdrop: setBackdrop
@@ -3011,6 +3402,22 @@ function GameManager({
 // Neueste zuerst. Bei jeder sichtbaren Änderung hier einen Eintrag ergänzen
 // (gleiches Datum -> in den bestehenden Eintrag). type: neu | besser | fix
 const PATCH_NOTES = [{
+  date: "2027-10-01",
+  title: "Kapitel Herbst",
+  items: [["neu", "Die letzten drei Sprichwort-Titel sind da. Sie zählen rückwirkend ab Januar."], ["neu", "Drei neue Aufgaben im Battle Pass."]]
+}, {
+  date: "2027-07-01",
+  title: "Kapitel Sommer",
+  items: [["neu", "Battle Pass: Die Belohnungen von Level 23 bis 30 sind aufgedeckt."], ["neu", "Drei neue Sprichwort-Titel, rückwirkend ab Januar, und drei neue Aufgaben."]]
+}, {
+  date: "2027-04-01",
+  title: "Kapitel Frühling",
+  items: [["neu", "Battle Pass: Die Belohnungen von Level 16 bis 22 sind aufgedeckt."], ["neu", "Drei neue Sprichwort-Titel, rückwirkend ab Januar, und drei neue Aufgaben."]]
+}, {
+  date: "2027-01-01",
+  title: "Battle Pass 2027",
+  items: [["neu", "Bewegte Hintergründe, neue Titel, Rahmen und Embleme. Freischalten geht nur mit Leveln aus 2027."], ["neu", "Sprichwort-Titel für Glück, Pech und Selbstüberschätzung."], ["neu", "Kapitel: Im Januar, April, Juli und Oktober kommen neue Aufgaben, Titel und Belohnungen dazu."], ["besser", "Level kosten 2027 etwas mehr XP, passend dazu, wie oft ihr spielt."]]
+}, {
   date: "2026-12-31",
   title: "Entwicklung & Patch Notes",
   items: [["neu", "Spielerstatistik: Kachel antippen und sehen, wie sich der Wert von Spiel zu Spiel entwickelt hat."], ["neu", "Patch Notes: Hier unter „Spiel“ steht ab jetzt, was neu ist."]]
@@ -3034,7 +3441,7 @@ const PATCH_NOTES = [{
   date: "2026-09-22",
   title: "Runden bearbeiten & teilen",
   items: [["neu", "Runden nachträglich bearbeiten oder löschen."], ["neu", "Zusammenfassung nach dem Spiel, die sich teilen lässt."], ["neu", "Datensicherung herunterladen und wieder einspielen (Tab „Spieler“)."]]
-}];
+}].filter(n => new Date(n.date + "T00:00") <= new Date());
 const PATCH_TYPES = {
   neu: {
     label: "Neu",
